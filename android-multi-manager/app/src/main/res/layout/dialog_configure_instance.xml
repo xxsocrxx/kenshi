@@ -74,7 +74,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Performance Profile"
+            android:text="Performance Profile (CPU &amp; FPS Limit)"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -89,7 +89,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="CPU Cap: 60%"
+            android:text="CPU Limit Aktif: 50% (Balanced)"
+            android:textColor="#38BDF8"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -99,7 +100,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp" />
 
-        <Switch
+        <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/swAutoRejoin"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -120,7 +121,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp" />
 
-        <Switch
+        <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/swAutoTap"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -168,7 +169,7 @@
             android:hint="Auto-tap interval in seconds (1 - 900)"
             android:inputType="number" />
 
-        <Switch
+        <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/swAntiAfkSwipe"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

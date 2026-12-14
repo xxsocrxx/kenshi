@@ -31,13 +31,31 @@ object RootShell {
     private var cachedRootAvailable: Boolean? = null
 
     fun isRootAvailable(forceRefresh: Boolean = false): Boolean {
-        if (!forceRefresh) {
-            cachedRootAvailable?.let { return it }
+        if (!forceRefresh && cachedRootAvailable == true) {
+            return true
         }
-        val res = exec("id", timeoutMs = 4000L)
+        if (forceRefresh) {
+            resetSession()
+        }
+        val res = execOneshot("id", timeoutMs = 3000L)
         val ok = res.exitCode == 0 && res.output.contains("uid=0")
-        cachedRootAvailable = ok
+        if (ok) {
+            cachedRootAvailable = true
+        } else {
+            cachedRootAvailable = null
+        }
         return ok
+    }
+
+    fun resetSession() {
+        synchronized(lock) {
+            cachedRootAvailable = null
+            destroySessionLocked()
+        }
+    }
+
+    fun shutdown() {
+        resetSession()
     }
 
     fun exec(command: String, timeoutMs: Long = 8000L): ShellResult {
@@ -89,12 +107,11 @@ object RootShell {
         }
     }
 
-    fun execOneshot(command: String, timeoutMs: Long = 6000L): ShellResult {
+    fun execOneshot(command: String, timeoutMs: Long = 5000L): ShellResult {
         return try {
             val proc = ProcessBuilder("su", "-c", command)
                 .redirectErrorStream(true)
                 .start()
-            val out = StringBuilder()
             val readerFuture = readExecutor.submit(Callable {
                 proc.inputStream.bufferedReader().use { it.readText() }
             })
@@ -103,8 +120,8 @@ object RootShell {
                 proc.destroyForcibly()
                 ShellResult(-1, "Timeout")
             } else {
-                out.append(runCatching { readerFuture.get(1000L, TimeUnit.MILLISECONDS) }.getOrDefault(""))
-                ShellResult(proc.exitValue(), out.toString().trimEnd())
+                val out = runCatching { readerFuture.get(1000L, TimeUnit.MILLISECONDS) }.getOrDefault("")
+                ShellResult(proc.exitValue(), out.trimEnd())
             }
         } catch (e: Exception) {
             ShellResult(-1, e.message ?: "su error")
@@ -114,44 +131,61 @@ object RootShell {
     fun applyMultiInstanceSystemTweaks() {
         exec(
             """
-            settings put global enable_freeform_support 1
+            settings put global enable_freeform_support 0
             settings put global force_resizable_activities 1
             settings put global stay_on_while_plugged_in 7
-            """.trimIndent()
+            """.trimIndent(),
+            timeoutMs = 5000L
         )
     }
 
     fun whitelistDoze(packageName: String) {
         val safePkg = sanitizeShellArg(packageName)
-        exec("dumpsys deviceidle whitelist +$safePkg >/dev/null 2>&1 || true")
+        exec("dumpsys deviceidle whitelist +$safePkg >/dev/null 2>&1 || true", timeoutMs = 3000L)
     }
 
-    fun getPid(packageName: String): Int {
+    fun getMainPid(packageName: String): Int {
         val safePkg = sanitizeShellArg(packageName)
-        val res = exec("pidof $safePkg 2>/dev/null || true", timeoutMs = 3000L)
-        if (res.exitCode == 0 && res.output.isNotBlank()) {
-            val pids = res.output.trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
-            if (pids.isNotEmpty()) return pids.last()
-        }
-        // Fallback for older toolbox/toybox without pidof
-        val psRes = exec("ps -A -o PID,NAME 2>/dev/null || ps", timeoutMs = 4000L)
-        if (psRes.exitCode == 0) {
-            for (line in psRes.output.lineSequence()) {
-                val cols = line.trim().split(Regex("\\s+"))
-                if (cols.size >= 2 && cols.last() == packageName) {
-                    cols.firstOrNull { it.toIntOrNull() != null }?.toIntOrNull()?.let { return it }
-                    if (cols.size >= 2) {
-                        cols[1].toIntOrNull()?.let { return it }
-                    }
-                }
-            }
-        }
-        return -1
+        if (safePkg.isBlank()) return -1
+        val cmd = """
+            for p in /proc/[0-9]*; do
+              c=${'$'}(tr '\0' '\n' < "${'$'}p/cmdline" 2>/dev/null | head -n 1)
+              if [ "${'$'}c" = "$safePkg" ]; then
+                echo "${'$'}{p#/proc/}"
+                exit 0
+              fi
+            done
+        """.trimIndent()
+        val res = exec(cmd, timeoutMs = 3000L)
+        val pid = res.output.lineSequence().firstOrNull()?.trim()?.toIntOrNull()
+        if (pid != null && pid > 0) return pid
+
+        // Fallback via pidof (pick smallest PID when exact cmdline check unavailable)
+        val pidofRes = exec("pidof $safePkg 2>/dev/null || true", timeoutMs = 2500L)
+        val pids = pidofRes.output.trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
+        return pids.minOrNull() ?: -1
     }
+
+    fun getAllPids(packageName: String): List<Int> {
+        val safePkg = sanitizeShellArg(packageName)
+        if (safePkg.isBlank()) return emptyList()
+        val cmd = """
+            for p in /proc/[0-9]*; do
+              c=${'$'}(tr '\0' '\n' < "${'$'}p/cmdline" 2>/dev/null | head -n 1)
+              case "${'$'}c" in
+                "$safePkg"|"$safePkg":*) echo "${'$'}{p#/proc/}" ;;
+              esac
+            done
+        """.trimIndent()
+        val res = exec(cmd, timeoutMs = 3000L)
+        return res.output.lineSequence().mapNotNull { it.trim().toIntOrNull() }.toList()
+    }
+
+    fun getPid(packageName: String): Int = getMainPid(packageName)
 
     fun forceStop(packageName: String) {
         val safePkg = sanitizeShellArg(packageName)
-        exec("am force-stop $safePkg")
+        exec("am force-stop $safePkg", timeoutMs = 4000L)
     }
 
     fun launchOnDisplay(
@@ -162,34 +196,56 @@ object RootShell {
     ): Boolean {
         val safePkg = sanitizeShellArg(packageName)
         val parsed = RobloxLinkParser.parse(targetInput)
+
+        // When launching onto a dedicated VirtualDisplay, ensure no stale Display-0 task intercepts it
+        if (displayId > 0) {
+            val existing = getMainPid(packageName)
+            if (existing > 0) {
+                forceStop(packageName)
+                Thread.sleep(250L)
+            }
+            if (DaemonClient.launchPackageOnDisplay(
+                    context = context,
+                    packageName = packageName,
+                    primaryUri = if (targetInput.isBlank()) "" else parsed.primaryUri,
+                    fallbackHttpsUri = parsed.fallbackHttpsUri,
+                    displayId = displayId
+                )
+            ) {
+                return true
+            }
+        }
+
         val displayFlag = if (displayId > 0) "--display $displayId " else ""
+        val windowFlags = if (displayId > 0) "--windowingMode 1 " else ""
 
         // Pure Home launch when no Place ID or Private Server link is configured
         if (targetInput.isBlank()) {
             val resComp = exec("cmd package resolve-activity --brief $safePkg | tail -n 1")
             val component = resComp.output.lineSequence().lastOrNull()?.trim().orEmpty()
             if (component.contains("/") && !component.contains("No activity", ignoreCase = true)) {
-                val startRes = exec("am start --user 0 $displayFlag-f 0x10000000 -n '${sanitizeSingleQuote(component)}'")
-                if (isAmStartOk(startRes)) return true
-                if (displayId > 0) {
-                    val fallbackMain = exec("am start --user 0 -f 0x10000000 -n '${sanitizeSingleQuote(component)}'")
-                    if (isAmStartOk(fallbackMain)) return true
-                }
+                val withWindowMode = exec("am start --user 0 $displayFlag$windowFlags-f 0x10008000 -n '${sanitizeSingleQuote(component)}'")
+                if (isAmStartOk(withWindowMode)) return true
+                val withoutWindowMode = exec("am start --user 0 $displayFlag-f 0x10008000 -n '${sanitizeSingleQuote(component)}'")
+                if (isAmStartOk(withoutWindowMode)) return true
             }
             val monkeyRes = exec("monkey -p $safePkg -c android.intent.category.LAUNCHER 1")
             return monkeyRes.exitCode == 0
         }
 
-        // Targeted Deep-Link / Private Server launch strictly to this clone package
         val primary = sanitizeSingleQuote(parsed.primaryUri)
         val attempts = mutableListOf<String>()
-        attempts.add("am start --user 0 $displayFlag-f 0x10000000 -a android.intent.action.VIEW -d '$primary' -p $safePkg")
-        attempts.add("am start --user 0 $displayFlag-f 0x10000000 -a android.intent.action.VIEW -d '$primary' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
+        if (windowFlags.isNotBlank()) {
+            attempts.add("am start --user 0 $displayFlag$windowFlags-f 0x10008000 -a android.intent.action.VIEW -d '$primary' -p $safePkg")
+            attempts.add("am start --user 0 $displayFlag$windowFlags-f 0x10008000 -a android.intent.action.VIEW -d '$primary' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
+        }
+        attempts.add("am start --user 0 $displayFlag-f 0x10008000 -a android.intent.action.VIEW -d '$primary' -p $safePkg")
+        attempts.add("am start --user 0 $displayFlag-f 0x10008000 -a android.intent.action.VIEW -d '$primary' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
 
         parsed.fallbackHttpsUri?.let { httpsFallback ->
             val safeHttps = sanitizeSingleQuote(httpsFallback)
-            attempts.add("am start --user 0 $displayFlag-f 0x10000000 -a android.intent.action.VIEW -d '$safeHttps' -p $safePkg")
-            attempts.add("am start --user 0 $displayFlag-f 0x10000000 -a android.intent.action.VIEW -d '$safeHttps' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
+            attempts.add("am start --user 0 $displayFlag-f 0x10008000 -a android.intent.action.VIEW -d '$safeHttps' -p $safePkg")
+            attempts.add("am start --user 0 $displayFlag-f 0x10008000 -a android.intent.action.VIEW -d '$safeHttps' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
         }
 
         for (cmd in attempts) {
@@ -197,13 +253,11 @@ object RootShell {
             if (isAmStartOk(r)) return true
         }
 
-        // Retry without --display if the device's `am` binary does not support --display
         if (displayId > 0) {
-            val noDisplayPrimary = exec("am start --user 0 -f 0x10000000 -a android.intent.action.VIEW -d '$primary' -p $safePkg")
+            val noDisplayPrimary = exec("am start --user 0 -f 0x10008000 -a android.intent.action.VIEW -d '$primary' -p $safePkg")
             if (isAmStartOk(noDisplayPrimary)) return true
         }
 
-        // Final fallback: launch the clone app directly so it stays alive
         val launcherRes = exec("monkey -p $safePkg -c android.intent.category.LAUNCHER 1")
         return launcherRes.exitCode == 0
     }
@@ -212,6 +266,15 @@ object RootShell {
         val safeX = x.coerceAtLeast(1)
         val safeY = y.coerceAtLeast(1)
         if (displayId > 0) {
+            if (DaemonClient.injectTouch(displayId, "tap", safeX.toFloat(), safeY.toFloat(), 0L)) {
+                if (withSwipeJitter) {
+                    val now = System.currentTimeMillis()
+                    DaemonClient.injectTouch(displayId, "down", safeX.toFloat(), safeY.toFloat(), now)
+                    DaemonClient.injectTouch(displayId, "move", (safeX + 26).toFloat(), safeY.toFloat(), now)
+                    DaemonClient.injectTouch(displayId, "up", (safeX + 26).toFloat(), safeY.toFloat(), now)
+                }
+                return
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val tapRes = exec("input -d $displayId tap $safeX $safeY", timeoutMs = 4000L)
                 if (tapRes.exitCode == 0 && !tapRes.output.contains("Error", ignoreCase = true)) {
@@ -221,8 +284,6 @@ object RootShell {
                     return
                 }
             }
-            // Android 8 fallback or if `input -d` rejected: inject directly via RootDisplayDaemon
-            DaemonClient.injectTap(displayId, safeX, safeY)
             return
         }
 

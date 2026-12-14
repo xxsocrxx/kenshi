@@ -15,9 +15,11 @@ enum class PerformanceProfile(
     val virtualDpi: Int,
     val niceLevel: Int
 ) {
-    ULTRA_SAVER("Ultra Saver", 35, 480, 270, 120, 10),
-    BALANCED("Balanced", 60, 640, 360, 140, 4),
-    PERFORMANCE("Performance", 85, 854, 480, 160, 0)
+    OFF("Off (Unlimited)", 100, 854, 480, 160, 0),
+    ULTRA_SAVER("Ultra Saver", 25, 426, 240, 110, 12),
+    BALANCED("Balanced", 50, 640, 360, 140, 5),
+    PERFORMANCE("Performance", 80, 854, 480, 160, 0),
+    CUSTOM("Custom Slider", 60, 640, 360, 140, 4)
 }
 
 data class TapPoint(
@@ -45,7 +47,7 @@ data class InstanceConfig(
     val tapIntervalSec: Int = 180,
     val antiAfkJumpSwipe: Boolean = true,
     val tapPoints: List<TapPoint> = listOf(TapPoint(0.5f, 0.65f)),
-    val cpuCapPercent: Int = 60,
+    val cpuCapPercent: Int = 50,
     val performanceProfile: PerformanceProfile = PerformanceProfile.BALANCED,
     val isRunning: Boolean = false,
     val virtualDisplayId: Int = -1,

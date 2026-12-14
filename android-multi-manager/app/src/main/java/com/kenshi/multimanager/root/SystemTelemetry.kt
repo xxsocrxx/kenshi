@@ -1,5 +1,6 @@
 package com.kenshi.multimanager.root
 
+import com.kenshi.multimanager.model.PerformanceProfile
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -19,7 +20,7 @@ object SystemTelemetry {
     private var prevSysCpu: CpuSample? = null
 
     private val prevProcSamples = ConcurrentHashMap<Int, ProcCpuSample>()
-    private val processorCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+    private val appliedNiceForPid = ConcurrentHashMap<Int, Int>()
 
     fun readSystemSnapshot(): TelemetrySnapshot {
         val (usedGb, totalGb, ramPct) = readMemInfo()
@@ -39,28 +40,34 @@ object SystemTelemetry {
         val prev = prevProcSamples.put(pid, ProcCpuSample(procTicks, sysTotal)) ?: return 0
         val deltaSys = (sysTotal - prev.sysTotalTicks).coerceAtLeast(1L)
         val deltaProc = (procTicks - prev.procTicks).coerceAtLeast(0L)
-        val pct = ((deltaProc * 100.0 * processorCount) / deltaSys.toDouble()).toInt()
-        return pct.coerceIn(0, 100)
+        // deltaSys from /proc/stat already sums across all cores, so do not multiply by core count
+        val rawPct = (deltaProc * 100.0) / deltaSys.toDouble()
+        val rounded = rawPct.toInt().coerceIn(0, 100)
+        return if (deltaProc > 0L && rounded == 0) 1 else rounded
     }
 
-    fun applyPerformanceControls(pid: Int, niceLevel: Int, cpuCapPercent: Int, measuredCpuPct: Int) {
+    fun applyPerformanceControls(
+        pid: Int,
+        profile: PerformanceProfile,
+        cpuCapPercent: Int
+    ) {
         if (pid <= 0) return
-        RootShell.exec("renice -n $niceLevel -p $pid >/dev/null 2>&1 || true", timeoutMs = 2000L)
-        RootShell.exec("echo -300 > /proc/$pid/oom_score_adj 2>/dev/null || true", timeoutMs = 2000L)
+        val effectiveCap = if (profile == PerformanceProfile.OFF) 100 else cpuCapPercent.coerceIn(10, 100)
 
-        // Gentle duty-cycle throttle only when measured CPU significantly exceeds the configured cap
-        if (cpuCapPercent < 90 && measuredCpuPct > cpuCapPercent + 8) {
-            val overRatio = ((measuredCpuPct - cpuCapPercent).toFloat() / 100f).coerceIn(0.05f, 0.45f)
-            val pauseUs = (overRatio * 180_000f).toInt().coerceIn(15_000, 85_000)
-            RootShell.exec(
-                "kill -STOP $pid 2>/dev/null; usleep $pauseUs 2>/dev/null || sleep 0.04; kill -CONT $pid 2>/dev/null || true",
-                timeoutMs = 2500L
-            )
+        if (appliedNiceForPid[pid] != profile.niceLevel) {
+            appliedNiceForPid[pid] = profile.niceLevel
+            RootShell.exec("renice -n ${profile.niceLevel} -p $pid >/dev/null 2>&1 || true", timeoutMs = 2000L)
+            RootShell.exec("echo -300 > /proc/$pid/oom_score_adj 2>/dev/null || true", timeoutMs = 2000L)
         }
+
+        // Delegate real 80ms high-frequency SIGSTOP/SIGCONT duty-cycle throttling to UID-1000 daemon
+        DaemonClient.setPidCpuCap(pid, effectiveCap)
     }
 
     fun ensureResumed(pid: Int) {
         if (pid <= 0) return
+        appliedNiceForPid.remove(pid)
+        DaemonClient.setPidCpuCap(pid, 100)
         RootShell.exec("kill -CONT $pid 2>/dev/null || true", timeoutMs = 2000L)
     }
 
@@ -125,7 +132,6 @@ object SystemTelemetry {
         val rparen = raw.lastIndexOf(')')
         if (rparen < 0 || rparen + 2 >= raw.length) return null
         val fields = raw.substring(rparen + 2).trim().split(Regex("\\s+"))
-        // utime is field index 11 (14th total), stime is index 12 (15th total) after comm
         val utime = fields.getOrNull(11)?.toLongOrNull() ?: return null
         val stime = fields.getOrNull(12)?.toLongOrNull() ?: return null
         return utime + stime

@@ -1,16 +1,24 @@
 package com.kenshi.multimanager.root
 
 import android.annotation.SuppressLint
+import android.app.ActivityOptions
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.input.InputManager
 import android.media.ImageReader
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
+import android.system.Os
+import android.system.OsConstants
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
@@ -28,9 +36,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Root helper daemon launched via `app_process` so KenshiMultiManager can allocate
- * real VirtualDisplays, capture live frames via ImageReader, and inject per-display
- * touch events across Android 8–12.
+ * Root helper daemon launched via `app_process`.
+ * Immediately drops to UID 1000 (system) so ActivityThread.systemMain() ("android")
+ * matches UID, unlocking full VirtualDisplay creation, direct ActivityOptions launching,
+ * continuous touch injection, and high-frequency SIGSTOP/SIGCONT CPU/FPS limiting.
  */
 object RootDisplayDaemon {
 
@@ -46,25 +55,50 @@ object RootDisplayDaemon {
     )
 
     private val slots = ConcurrentHashMap<String, DisplaySlot>()
+    private val throttledPids = ConcurrentHashMap<Int, Int>()
     private var mainHandler: Handler? = null
     private var systemContext: Context? = null
     private var authToken: String = ""
+
+    @Volatile
+    private var lastError: String = ""
+
+    @Volatile
+    private var shuttingDown = false
 
     @JvmStatic
     fun main(args: Array<String>) {
         val port = args.getOrNull(0)?.toIntOrNull() ?: 27183
         authToken = args.getOrNull(1).orEmpty()
 
+        // Switch from UID 0 (root) to UID 1000 (system) so DisplayManagerService accepts "android" package
+        if (Process.myUid() == 0) {
+            runCatching {
+                Os.setgid(1000)
+                Os.setuid(1000)
+            }.onFailure { err ->
+                lastError = "setuid(1000) failed: ${err.message}"
+            }
+        }
+
         @Suppress("DEPRECATION")
         Looper.prepareMainLooper()
         mainHandler = Handler(Looper.getMainLooper())
         initSystemContext()
 
-        val serverThread = Thread({
+        Thread({
+            runCpuLimiterLoop()
+        }, "KenshiCpuLimiter").apply {
+            isDaemon = true
+            start()
+        }
+
+        Thread({
             runHttpServer(port)
-        }, "KenshiDaemonHttp")
-        serverThread.isDaemon = false
-        serverThread.start()
+        }, "KenshiDaemonHttp").apply {
+            isDaemon = false
+            start()
+        }
 
         Looper.loop()
     }
@@ -77,17 +111,73 @@ object RootDisplayDaemon {
             val at = systemMain.invoke(null)
             val getSystemCtx = atClass.getMethod("getSystemContext")
             systemContext = getSystemCtx.invoke(at) as? Context
+        }.onFailure { err ->
+            lastError = "systemContext failed: ${err.message}"
+        }
+    }
+
+    private fun runCpuLimiterLoop() {
+        val cycleMs = 80L
+        while (!shuttingDown) {
+            try {
+                if (throttledPids.isEmpty()) {
+                    Thread.sleep(150L)
+                    continue
+                }
+
+                // Resume all capped PIDs at start of slice
+                val snapshot = throttledPids.entries.toList()
+                var minCap = 100
+                for (entry in snapshot) {
+                    val pid = entry.key
+                    val cap = entry.value
+                    if (cap in 10..95) {
+                        runCatching { Os.kill(pid, OsConstants.SIGCONT) }
+                            .onFailure { throttledPids.remove(pid) }
+                        if (cap < minCap) minCap = cap
+                    } else {
+                        runCatching { Os.kill(pid, OsConstants.SIGCONT) }
+                        throttledPids.remove(pid)
+                    }
+                }
+
+                if (minCap >= 96) {
+                    Thread.sleep(cycleMs)
+                    continue
+                }
+
+                // Run proportional slice per PID: sort ascending so lowest-cap PIDs pause earliest
+                val sorted = snapshot.filter { it.value in 10..95 }.sortedBy { it.value }
+                var elapsedMs = 0L
+                for (entry in sorted) {
+                    val targetRunMs = ((cycleMs * entry.value) / 100L).coerceIn(10L, cycleMs - 6L)
+                    val waitMs = targetRunMs - elapsedMs
+                    if (waitMs > 0L) {
+                        Thread.sleep(waitMs)
+                        elapsedMs += waitMs
+                    }
+                    runCatching { Os.kill(entry.key, OsConstants.SIGSTOP) }
+                }
+
+                val remainingPause = (cycleMs - elapsedMs).coerceAtLeast(6L)
+                Thread.sleep(remainingPause)
+            } catch (_: InterruptedException) {
+                break
+            } catch (_: Throwable) {
+                runCatching { Thread.sleep(80L) }
+            }
         }
     }
 
     private fun runHttpServer(port: Int) {
         val server = ServerSocket(port, 32, InetAddress.getByName("127.0.0.1"))
-        while (true) {
+        while (!shuttingDown) {
             val client = runCatching { server.accept() }.getOrNull() ?: continue
             Thread {
                 handleClient(client)
             }.start()
         }
+        runCatching { server.close() }
     }
 
     private fun handleClient(socket: Socket) {
@@ -98,7 +188,6 @@ object RootDisplayDaemon {
             val parts = reqLine.split(' ')
             if (parts.size < 2) return
             val fullTarget = parts[1]
-            // Drain headers
             while (true) {
                 val h = reader.readLine() ?: break
                 if (h.isEmpty()) break
@@ -121,9 +210,18 @@ object RootDisplayDaemon {
                     }
                     val resp = JSONObject()
                         .put("ok", true)
+                        .put("uid", Process.myUid())
                         .put("hasContext", systemContext != null)
+                        .put("displayCount", slots.size)
+                        .put("lastError", lastError)
                         .put("displays", displaysObj)
                     writeJson(s.getOutputStream(), 200, resp)
+                }
+
+                "/test_vd" -> {
+                    val testRes = ensureDisplayOnMainThread("__probe__", 320, 180, 120)
+                    releaseDisplay("__probe__")
+                    writeJson(s.getOutputStream(), 200, testRes)
                 }
 
                 "/ensure" -> {
@@ -132,6 +230,15 @@ object RootDisplayDaemon {
                     val h = (query["h"]?.toIntOrNull() ?: 360).coerceIn(180, 1280)
                     val dpi = (query["dpi"]?.toIntOrNull() ?: 140).coerceIn(80, 320)
                     val res = ensureDisplayOnMainThread(id, w, h, dpi)
+                    writeJson(s.getOutputStream(), if (res.optBoolean("ok")) 200 else 500, res)
+                }
+
+                "/launch" -> {
+                    val pkg = query["pkg"].orEmpty()
+                    val uri = query["uri"].orEmpty()
+                    val fallbackUri = query["fallbackUri"].orEmpty()
+                    val displayId = query["displayId"]?.toIntOrNull() ?: 0
+                    val res = launchOnVirtualDisplay(pkg, uri, fallbackUri, displayId)
                     writeJson(s.getOutputStream(), if (res.optBoolean("ok")) 200 else 500, res)
                 }
 
@@ -151,12 +258,44 @@ object RootDisplayDaemon {
                     }
                 }
 
-                "/tap" -> {
+                "/touch", "/tap" -> {
                     val displayId = query["displayId"]?.toIntOrNull() ?: 0
+                    val action = query["action"].orEmpty().ifBlank { "tap" }
                     val x = query["x"]?.toFloatOrNull() ?: 100f
                     val y = query["y"]?.toFloatOrNull() ?: 100f
-                    val ok = injectTapEvent(displayId, x, y)
+                    val downTime = query["downTime"]?.toLongOrNull() ?: SystemClock.uptimeMillis()
+                    val ok = injectTouchEvent(displayId, action, x, y, downTime)
                     writeJson(s.getOutputStream(), if (ok) 200 else 500, JSONObject().put("ok", ok))
+                }
+
+                "/throttle" -> {
+                    val pid = query["pid"]?.toIntOrNull() ?: -1
+                    val cap = query["cap"]?.toIntOrNull() ?: 100
+                    if (pid > 0) {
+                        if (cap >= 98) {
+                            throttledPids.remove(pid)
+                            runCatching { Os.kill(pid, OsConstants.SIGCONT) }
+                        } else {
+                            throttledPids[pid] = cap.coerceIn(10, 95)
+                        }
+                    }
+                    writeJson(s.getOutputStream(), 200, JSONObject().put("ok", true))
+                }
+
+                "/shutdown" -> {
+                    shuttingDown = true
+                    for (pid in throttledPids.keys) {
+                        runCatching { Os.kill(pid, OsConstants.SIGCONT) }
+                    }
+                    throttledPids.clear()
+                    for (id in slots.keys.toList()) {
+                        releaseDisplay(id)
+                    }
+                    writeJson(s.getOutputStream(), 200, JSONObject().put("ok", true))
+                    Thread {
+                        Thread.sleep(120L)
+                        kotlin.system.exitProcess(0)
+                    }.start()
                 }
 
                 else -> {
@@ -186,13 +325,21 @@ object RootDisplayDaemon {
                 val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
                 val vd = createVirtualDisplayProgressive(dm, "kenshi_$id", w, h, dpi, reader.surface)
                 val displayId = vd.display?.displayId ?: -1
+                if (displayId <= 0) {
+                    runCatching { vd.release() }
+                    runCatching { reader.close() }
+                    throw IllegalStateException("VirtualDisplay returned invalid displayId=$displayId")
+                }
                 val slot = DisplaySlot(id, w, h, dpi, displayId, vd, reader)
                 slots[id] = slot
-                resultObj.put("ok", displayId > 0)
+                lastError = ""
+                resultObj.put("ok", true)
                 resultObj.put("displayId", displayId)
             } catch (t: Throwable) {
+                val msg = "${t.javaClass.simpleName}: ${t.message}"
+                lastError = msg
                 resultObj.put("ok", false)
-                resultObj.put("error", "${t.javaClass.simpleName}: ${t.message}")
+                resultObj.put("error", msg)
             } finally {
                 latch.countDown()
             }
@@ -211,16 +358,16 @@ object RootDisplayDaemon {
         surface: Surface
     ): VirtualDisplay {
         val flagAttempts = intArrayOf(
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
-                (1 shl 8) or // VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL
-                (1 shl 10),  // VIRTUAL_DISPLAY_FLAG_TRUSTED
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
-                (1 shl 6),   // VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+            // PUBLIC(1) | OWN_CONTENT_ONLY(8) | SUPPORTS_TOUCH(64) | DESTROY_CONTENT_ON_REMOVAL(256) | TRUSTED(1024)
+            1 or 8 or (1 shl 6) or (1 shl 8) or (1 shl 10),
+            // PUBLIC(1) | OWN_CONTENT_ONLY(8) | DESTROY_CONTENT_ON_REMOVAL(256) | TRUSTED(1024)
+            1 or 8 or (1 shl 8) or (1 shl 10),
+            // PUBLIC(1) | OWN_CONTENT_ONLY(8) | SUPPORTS_TOUCH(64)
+            1 or 8 or (1 shl 6),
+            // PUBLIC(1) | OWN_CONTENT_ONLY(8)
+            1 or 8,
+            // PUBLIC(1)
+            1
         )
         var lastErr: Throwable? = null
         for (flags in flagAttempts) {
@@ -232,6 +379,77 @@ object RootDisplayDaemon {
             }
         }
         throw lastErr ?: IllegalStateException("Unable to create VirtualDisplay")
+    }
+
+    private fun launchOnVirtualDisplay(
+        pkg: String,
+        uriStr: String,
+        fallbackUriStr: String,
+        displayId: Int
+    ): JSONObject {
+        val ctx = systemContext ?: return JSONObject().put("ok", false).put("error", "no_system_ctx")
+        if (pkg.isBlank()) return JSONObject().put("ok", false).put("error", "empty_pkg")
+
+        val candidates = mutableListOf<Intent>()
+        val pm = ctx.packageManager
+
+        if (uriStr.isNotBlank() && uriStr != "roblox://navigation/home") {
+            val viewPrimary = Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+                setPackage(pkg)
+            }
+            if (pm.queryIntentActivities(viewPrimary, 0).isNotEmpty()) {
+                candidates.add(viewPrimary)
+            } else {
+                candidates.add(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+                        component = ComponentName(pkg, "com.roblox.client.ActivityProtocolLaunch")
+                    }
+                )
+            }
+            if (fallbackUriStr.isNotBlank()) {
+                candidates.add(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUriStr)).apply {
+                        setPackage(pkg)
+                    }
+                )
+            }
+        }
+
+        pm.getLaunchIntentForPackage(pkg)?.let { candidates.add(it) }
+        candidates.add(
+            Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = ComponentName(pkg, "com.roblox.client.startup.ActivitySplash")
+            }
+        )
+
+        val options = ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && displayId > 0) {
+            options.setLaunchDisplayId(displayId)
+        }
+        // Force WINDOWING_MODE_FULLSCREEN (1) so apps don't open as floating freeform windows
+        runCatching {
+            val method = ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+            method.invoke(options, 1)
+        }
+        val optsBundle = options.toBundle()
+
+        var errMsg = "no_intent_launched"
+        for (intent in candidates) {
+            intent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            )
+            try {
+                ctx.startActivity(intent, optsBundle)
+                return JSONObject().put("ok", true).put("displayId", displayId)
+            } catch (t: Throwable) {
+                errMsg = "${t.javaClass.simpleName}: ${t.message}"
+            }
+        }
+        lastError = "launch failed ($pkg -> display $displayId): $errMsg"
+        return JSONObject().put("ok", false).put("error", errMsg)
     }
 
     private fun releaseDisplay(id: String) {
@@ -252,9 +470,7 @@ object RootDisplayDaemon {
     private fun captureFrameJpeg(id: String): ByteArray? {
         val slot = slots[id] ?: return null
         val image = runCatching { slot.imageReader.acquireLatestImage() }.getOrNull()
-        if (image == null) {
-            return slot.lastJpeg
-        }
+            ?: return slot.lastJpeg
         return try {
             val plane = image.planes.firstOrNull() ?: return slot.lastJpeg
             val buffer = plane.buffer
@@ -273,7 +489,7 @@ object RootDisplayDaemon {
                 fullBmp
             }
             val baos = ByteArrayOutputStream()
-            cropped.compress(Bitmap.CompressFormat.JPEG, 60, baos)
+            cropped.compress(Bitmap.CompressFormat.JPEG, 58, baos)
             cropped.recycle()
             val bytes = baos.toByteArray()
             slot.lastJpeg = bytes
@@ -286,7 +502,13 @@ object RootDisplayDaemon {
     }
 
     @SuppressLint("PrivateApi")
-    private fun injectTapEvent(displayId: Int, x: Float, y: Float): Boolean {
+    private fun injectTouchEvent(
+        displayId: Int,
+        action: String,
+        x: Float,
+        y: Float,
+        downTime: Long
+    ): Boolean {
         return try {
             val imClass = InputManager::class.java
             val getInstance = imClass.getMethod("getInstance")
@@ -296,21 +518,38 @@ object RootDisplayDaemon {
                 MotionEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
             }.getOrNull()
 
-            val downTime = SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0).apply {
-                source = InputDevice.SOURCE_TOUCHSCREEN
-                if (displayId > 0) setDisplayId?.invoke(this, displayId)
-            }
-            val up = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, x, y, 0).apply {
-                source = InputDevice.SOURCE_TOUCHSCREEN
-                if (displayId > 0) setDisplayId?.invoke(this, displayId)
+            if (action == "tap") {
+                val t0 = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, x, y, 0).apply {
+                    source = InputDevice.SOURCE_TOUCHSCREEN
+                    if (displayId > 0) setDisplayId?.invoke(this, displayId)
+                }
+                val up = MotionEvent.obtain(t0, t0 + 45L, MotionEvent.ACTION_UP, x, y, 0).apply {
+                    source = InputDevice.SOURCE_TOUCHSCREEN
+                    if (displayId > 0) setDisplayId?.invoke(this, displayId)
+                }
+                injectMethod.invoke(im, down, 0)
+                Thread.sleep(45L)
+                injectMethod.invoke(im, up, 0)
+                down.recycle()
+                up.recycle()
+                return true
             }
 
-            injectMethod.invoke(im, down, 0)
-            Thread.sleep(45L)
-            injectMethod.invoke(im, up, 0)
-            down.recycle()
-            up.recycle()
+            val motionAction = when (action) {
+                "down" -> MotionEvent.ACTION_DOWN
+                "move" -> MotionEvent.ACTION_MOVE
+                "up" -> MotionEvent.ACTION_UP
+                else -> MotionEvent.ACTION_CANCEL
+            }
+            val now = SystemClock.uptimeMillis()
+            val safeDown = if (action == "down") now else downTime.coerceAtMost(now)
+            val ev = MotionEvent.obtain(safeDown, now, motionAction, x, y, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+                if (displayId > 0) setDisplayId?.invoke(this, displayId)
+            }
+            injectMethod.invoke(im, ev, 0)
+            ev.recycle()
             true
         } catch (_: Throwable) {
             false

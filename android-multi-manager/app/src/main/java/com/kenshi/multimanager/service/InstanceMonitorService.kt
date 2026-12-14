@@ -16,7 +16,6 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.kenshi.multimanager.MainActivity
 import com.kenshi.multimanager.data.InstanceRepository
-import com.kenshi.multimanager.model.InstanceConfig
 import com.kenshi.multimanager.model.InstanceState
 import com.kenshi.multimanager.root.DaemonClient
 import com.kenshi.multimanager.root.RootShell
@@ -39,6 +38,9 @@ class InstanceMonitorService : Service() {
     @Volatile
     private var cancelStaggerFlag = false
 
+    @Volatile
+    private var shuttingDown = false
+
     override fun onCreate() {
         super.onCreate()
         repository = InstanceRepository(this)
@@ -49,7 +51,6 @@ class InstanceMonitorService : Service() {
             setReferenceCounted(false)
         }
 
-        // Prime initial root & telemetry state in background
         actionExecutor.execute {
             val hasRoot = RootShell.isRootAvailable(forceRefresh = true)
             SessionRuntimeState.rootAvailable = hasRoot
@@ -87,13 +88,26 @@ class InstanceMonitorService : Service() {
                 val id = intent.getStringExtra(EXTRA_INSTANCE_ID).orEmpty()
                 if (id.isNotBlank()) actionExecutor.execute { handleJumpMain(id) }
             }
+            ACTION_SHUTDOWN_APP -> {
+                val stopInstances = intent.getBooleanExtra(EXTRA_STOP_INSTANCES, true)
+                actionExecutor.execute { handleFullShutdown(stopInstances) }
+            }
         }
 
         ensureMonitorLoopRunning()
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val anyRunning = runCatching { repository.loadInstances().any { it.isRunning } }.getOrDefault(false)
+        if (!anyRunning) {
+            actionExecutor.execute { handleFullShutdown(stopInstances = false) }
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
+        shuttingDown = true
         monitorFuture?.cancel(true)
         worker.shutdownNow()
         actionExecutor.shutdownNow()
@@ -106,8 +120,10 @@ class InstanceMonitorService : Service() {
     private fun ensureMonitorLoopRunning() {
         if (monitorFuture != null && !monitorFuture!!.isCancelled) return
         monitorFuture = worker.scheduleWithFixedDelay({
-            runCatching { tickMonitor() }
-        }, 1200L, 2000L, TimeUnit.MILLISECONDS)
+            if (!shuttingDown) {
+                runCatching { tickMonitor() }
+            }
+        }, 1000L, 2000L, TimeUnit.MILLISECONDS)
     }
 
     private fun tickMonitor() {
@@ -154,15 +170,14 @@ class InstanceMonitorService : Service() {
                 continue
             }
 
-            val pid = if (hasRoot) RootShell.getPid(inst.packageName) else -1
+            val pid = if (hasRoot) RootShell.getMainPid(inst.packageName) else -1
             if (pid > 0) {
                 inGameCount += 1
                 val procCpu = SystemTelemetry.readProcessCpuPercent(pid)
                 SystemTelemetry.applyPerformanceControls(
                     pid = pid,
-                    niceLevel = inst.performanceProfile.niceLevel,
-                    cpuCapPercent = inst.cpuCapPercent,
-                    measuredCpuPct = procCpu
+                    profile = inst.performanceProfile,
+                    cpuCapPercent = inst.cpuCapPercent
                 )
 
                 var displayId = prevRt.displayId.takeIf { it > 0 } ?: inst.virtualDisplayId
@@ -210,8 +225,9 @@ class InstanceMonitorService : Service() {
                     }
                 }
 
-                val frame = if (displayId > 0 && SessionRuntimeState.daemonConnected) {
-                    DaemonClient.fetchFrame(inst.id) ?: prevRt.latestFrame
+                // Ensure at least a fallback frame is populated if UI poller is inactive
+                val frame = if (prevRt.latestFrame == null && displayId > 0 && SessionRuntimeState.daemonConnected) {
+                    DaemonClient.fetchFrame(inst.id)
                 } else {
                     prevRt.latestFrame
                 }
@@ -237,13 +253,12 @@ class InstanceMonitorService : Service() {
                     repoDirty = true
                 }
             } else {
-                // Process not found yet; respect initial 16s startup boot grace window
                 val sinceLaunch = now - prevRt.lastLaunchEpochMs
                 if (prevRt.lastLaunchEpochMs > 0L && sinceLaunch < 16_000L) {
                     SessionRuntimeState.runtimeById[inst.id] = prevRt.copy(
                         pid = -1,
                         state = InstanceState.STARTING,
-                        statusNote = "Starting (${(sinceLaunch / 1000L)}s)"
+                        statusNote = "Starting (${sinceLaunch / 1000L}s)"
                     )
                 } else if (inst.autoRejoin && hasRoot && (now - prevRt.lastRejoinEpochMs) > 12_000L) {
                     val nextRejoins = inst.rejoinCount + 1
@@ -279,15 +294,13 @@ class InstanceMonitorService : Service() {
         val settings = repository.loadGlobalSettings()
         if (list.isEmpty()) return
 
-        // Mark all as QUEUED first
         val queued = list.map {
             if (!it.isRunning) it.copy(isRunning = true, statusText = "Queued...") else it
         }
         repository.saveInstances(queued)
         for (item in queued) {
-            if (!SessionRuntimeState.runtimeById.containsKey(item.id) ||
-                SessionRuntimeState.runtimeById[item.id]?.state == InstanceState.STOPPED
-            ) {
+            val curState = SessionRuntimeState.runtimeById[item.id]?.state
+            if (curState == null || curState == InstanceState.STOPPED) {
                 SessionRuntimeState.runtimeById[item.id] = InstanceRuntime(
                     instanceId = item.id,
                     state = InstanceState.QUEUED,
@@ -298,13 +311,13 @@ class InstanceMonitorService : Service() {
         postUiRefresh()
 
         for ((index, item) in queued.withIndex()) {
-            if (cancelStaggerFlag) break
+            if (cancelStaggerFlag || shuttingDown) break
             val latest = repository.loadInstances().find { it.id == item.id } ?: continue
             if (!latest.isRunning) continue
-            val existingPid = if (RootShell.isRootAvailable()) RootShell.getPid(latest.packageName) else -1
+            val existingPid = if (RootShell.isRootAvailable()) RootShell.getMainPid(latest.packageName) else -1
             if (existingPid <= 0) {
                 handleStartOne(latest.id, isRejoin = false)
-                if (index < queued.lastIndex && !cancelStaggerFlag) {
+                if (index < queued.lastIndex && !cancelStaggerFlag && !shuttingDown) {
                     Thread.sleep(settings.staggerDelaySec.coerceIn(3, 60) * 1000L)
                 }
             }
@@ -316,9 +329,9 @@ class InstanceMonitorService : Service() {
         val list = repository.loadInstances().filter { it.isRunning }
         val settings = repository.loadGlobalSettings()
         for ((index, item) in list.withIndex()) {
-            if (cancelStaggerFlag) break
+            if (cancelStaggerFlag || shuttingDown) break
             handleStartOne(item.id, isRejoin = true)
-            if (index < list.lastIndex && !cancelStaggerFlag) {
+            if (index < list.lastIndex && !cancelStaggerFlag && !shuttingDown) {
                 Thread.sleep(settings.staggerDelaySec.coerceIn(3, 60) * 1000L)
             }
         }
@@ -330,8 +343,9 @@ class InstanceMonitorService : Service() {
         val hasRoot = RootShell.isRootAvailable()
         val updated = list.map { inst ->
             if (hasRoot) {
-                val pid = RootShell.getPid(inst.packageName)
-                if (pid > 0) SystemTelemetry.ensureResumed(pid)
+                for (pid in RootShell.getAllPids(inst.packageName)) {
+                    SystemTelemetry.ensureResumed(pid)
+                }
                 RootShell.forceStop(inst.packageName)
                 DaemonClient.releaseVirtualDisplay(inst.id)
             }
@@ -370,12 +384,14 @@ class InstanceMonitorService : Service() {
             return
         }
 
+        RootShell.applyMultiInstanceSystemTweaks()
         RootShell.whitelistDoze(inst.packageName)
         if (isRejoin) {
-            val oldPid = RootShell.getPid(inst.packageName)
-            if (oldPid > 0) SystemTelemetry.ensureResumed(oldPid)
+            for (oldPid in RootShell.getAllPids(inst.packageName)) {
+                SystemTelemetry.ensureResumed(oldPid)
+            }
             RootShell.forceStop(inst.packageName)
-            Thread.sleep(500L)
+            Thread.sleep(450L)
         }
 
         SessionRuntimeState.daemonConnected = DaemonClient.ensureRunning(this)
@@ -417,7 +433,7 @@ class InstanceMonitorService : Service() {
             lastTapEpochMs = now,
             rejoinCount = newRejoinCount,
             statusNote = if (launched) {
-                if (displayId > 0) "Starting on Virtual Display #$displayId" else "Starting on Main Display"
+                if (displayId > 0) "Starting (VD #$displayId)" else "Starting (Main Display)"
             } else {
                 "Failed to launch ${inst.packageName}"
             }
@@ -441,8 +457,9 @@ class InstanceMonitorService : Service() {
 
         val inst = list[idx]
         if (RootShell.isRootAvailable()) {
-            val pid = RootShell.getPid(inst.packageName)
-            if (pid > 0) SystemTelemetry.ensureResumed(pid)
+            for (pid in RootShell.getAllPids(inst.packageName)) {
+                SystemTelemetry.ensureResumed(pid)
+            }
             RootShell.forceStop(inst.packageName)
             DaemonClient.releaseVirtualDisplay(inst.id)
         }
@@ -463,7 +480,6 @@ class InstanceMonitorService : Service() {
         val settings = repository.loadGlobalSettings()
 
         if (RootShell.isRootAvailable()) {
-            // Bring existing app or launch it on primary display 0 so user can interact fullscreen
             RootShell.launchOnDisplay(
                 context = this,
                 packageName = inst.packageName,
@@ -485,6 +501,32 @@ class InstanceMonitorService : Service() {
                     startService(Intent(this, FloatingReturnService::class.java))
                 }
             }
+        }
+    }
+
+    private fun handleFullShutdown(stopInstances: Boolean) {
+        shuttingDown = true
+        cancelStaggerFlag = true
+        if (stopInstances) {
+            handleStopAll()
+        } else {
+            // Ensure any CPU-throttled processes are resumed before daemon stops
+            if (RootShell.isRootAvailable()) {
+                for (inst in repository.loadInstances()) {
+                    for (pid in RootShell.getAllPids(inst.packageName)) {
+                        SystemTelemetry.ensureResumed(pid)
+                    }
+                }
+            }
+        }
+        runCatching { DaemonClient.shutdownDaemon() }
+        runCatching { RootShell.shutdown() }
+        SessionRuntimeState.daemonConnected = false
+        mainHandler.post {
+            runCatching { stopService(Intent(this, FloatingReturnService::class.java)) }
+            releaseWakeLock()
+            stopForeground(true)
+            stopSelf()
         }
     }
 
@@ -561,7 +603,9 @@ class InstanceMonitorService : Service() {
         const val ACTION_STOP_ONE = "com.kenshi.multimanager.ACTION_STOP_ONE"
         const val ACTION_REJOIN_ONE = "com.kenshi.multimanager.ACTION_REJOIN_ONE"
         const val ACTION_JUMP_MAIN = "com.kenshi.multimanager.ACTION_JUMP_MAIN"
+        const val ACTION_SHUTDOWN_APP = "com.kenshi.multimanager.ACTION_SHUTDOWN_APP"
         const val EXTRA_INSTANCE_ID = "extra_instance_id"
+        const val EXTRA_STOP_INSTANCES = "extra_stop_instances"
 
         fun sendCommand(context: Context, action: String, instanceId: String? = null) {
             val intent = Intent(context, InstanceMonitorService::class.java).apply {
@@ -571,6 +615,16 @@ class InstanceMonitorService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
+                context.startService(intent)
+            }
+        }
+
+        fun shutdownApp(context: Context, stopInstances: Boolean) {
+            val intent = Intent(context, InstanceMonitorService::class.java).apply {
+                action = ACTION_SHUTDOWN_APP
+                putExtra(EXTRA_STOP_INSTANCES, stopInstances)
+            }
+            runCatching {
                 context.startService(intent)
             }
         }

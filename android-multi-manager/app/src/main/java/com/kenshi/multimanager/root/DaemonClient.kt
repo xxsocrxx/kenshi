@@ -18,15 +18,19 @@ object DaemonClient {
     @Volatile
     private var lastStartAttemptMs = 0L
 
-    fun ensureRunning(context: Context): Boolean {
-        if (ping()) return true
+    fun ensureRunning(context: Context, forceRestart: Boolean = false): Boolean {
+        if (!forceRestart && ping()) return true
         synchronized(startLock) {
-            if (ping()) return true
+            if (!forceRestart && ping()) return true
+            if (forceRestart) {
+                shutdownDaemon()
+                lastStartAttemptMs = 0L
+            }
             val now = System.currentTimeMillis()
-            if (now - lastStartAttemptMs < 4000L) return false
+            if (now - lastStartAttemptMs < 2500L) return false
             lastStartAttemptMs = now
 
-            if (!RootShell.isRootAvailable()) return false
+            if (!RootShell.isRootAvailable(forceRefresh = forceRestart)) return false
             val apkPath = runCatching {
                 context.packageManager.getApplicationInfo(context.packageName, 0).sourceDir
             }.getOrNull() ?: return false
@@ -34,19 +38,10 @@ object DaemonClient {
             val baseCmd = "CLASSPATH='$apkPath' app_process /system/bin --nice-name=kenshi_daemon " +
                 "com.kenshi.multimanager.root.RootDisplayDaemon $PORT $token >/dev/null 2>&1 &"
 
-            // Try UID 1000 (system) first for best VirtualDisplay compatibility on Android 10–12
-            val systemStart = RootShell.exec("su 1000 -c \"$baseCmd\"", timeoutMs = 4000L)
-            if (systemStart.exitCode == 0) {
-                for (i in 0 until 8) {
-                    Thread.sleep(200L)
-                    if (ping()) return true
-                }
-            }
-
-            // Fallback: standard root (UID 0)
-            RootShell.exec(baseCmd, timeoutMs = 4000L)
-            for (i in 0 until 10) {
-                Thread.sleep(200L)
+            // RootDisplayDaemon self-switches to UID 1000 via Os.setuid(1000); also try su 1000 sh -c first
+            RootShell.exec("su 1000 sh -c \"$baseCmd\" 2>/dev/null || $baseCmd", timeoutMs = 4000L)
+            for (i in 0 until 12) {
+                Thread.sleep(180L)
                 if (ping()) return true
             }
             return false
@@ -54,8 +49,30 @@ object DaemonClient {
     }
 
     fun ping(): Boolean {
-        val resp = getText("/ping") ?: return false
-        return runCatching { JSONObject(resp).optBoolean("ok", false) }.getOrDefault(false)
+        val obj = pingDetailed() ?: return false
+        return obj.optBoolean("ok", false)
+    }
+
+    fun pingDetailed(): JSONObject? {
+        val resp = getText("/ping") ?: return null
+        return runCatching { JSONObject(resp) }.getOrNull()
+    }
+
+    fun testVirtualDisplayCapability(context: Context): Pair<Boolean, String> {
+        if (!ensureRunning(context)) {
+            return false to "Daemon belum berjalan (Root belum aktif)"
+        }
+        val resp = getText("/test_vd") ?: return false to "Daemon tidak merespons"
+        return runCatching {
+            val obj = JSONObject(resp)
+            val ok = obj.optBoolean("ok", false)
+            val detail = if (ok) {
+                "VirtualDisplay READY (Display #${obj.optInt("displayId")})"
+            } else {
+                obj.optString("error", "VirtualDisplay gagal dibuat")
+            }
+            ok to detail
+        }.getOrDefault(false to "Respons invalid")
     }
 
     fun ensureVirtualDisplay(context: Context, instanceId: String, width: Int, height: Int, dpi: Int): Int {
@@ -69,6 +86,19 @@ object DaemonClient {
         }.getOrDefault(-1)
     }
 
+    fun launchPackageOnDisplay(
+        context: Context,
+        packageName: String,
+        primaryUri: String,
+        fallbackHttpsUri: String?,
+        displayId: Int
+    ): Boolean {
+        if (!ensureRunning(context)) return false
+        val path = "/launch?pkg=${enc(packageName)}&uri=${enc(primaryUri)}&fallbackUri=${enc(fallbackHttpsUri.orEmpty())}&displayId=$displayId"
+        val resp = getText(path, readTimeoutMs = 3500) ?: return false
+        return runCatching { JSONObject(resp).optBoolean("ok", false) }.getOrDefault(false)
+    }
+
     fun releaseVirtualDisplay(instanceId: String) {
         getText("/release?id=${enc(instanceId)}")
     }
@@ -78,26 +108,39 @@ object DaemonClient {
         return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
     }
 
-    fun injectTap(displayId: Int, x: Int, y: Int): Boolean {
-        val resp = getText("/tap?displayId=$displayId&x=$x&y=$y") ?: return false
+    fun injectTouch(displayId: Int, action: String, x: Float, y: Float, downTime: Long): Boolean {
+        val resp = getText("/touch?displayId=$displayId&action=${enc(action)}&x=$x&y=$y&downTime=$downTime") ?: return false
         return runCatching { JSONObject(resp).optBoolean("ok", false) }.getOrDefault(false)
+    }
+
+    fun injectTap(displayId: Int, x: Int, y: Int): Boolean =
+        injectTouch(displayId, "tap", x.toFloat(), y.toFloat(), 0L)
+
+    fun setPidCpuCap(pid: Int, capPercent: Int) {
+        if (pid <= 0) return
+        getText("/throttle?pid=$pid&cap=$capPercent")
+    }
+
+    fun shutdownDaemon() {
+        runCatching { getText("/shutdown", readTimeoutMs = 800) }
+        RootShell.exec("pkill -f kenshi_daemon >/dev/null 2>&1 || true", timeoutMs = 2000L)
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    private fun getText(pathAndQuery: String): String? {
-        val bytes = getBytes(pathAndQuery) ?: return null
+    private fun getText(pathAndQuery: String, readTimeoutMs: Int = 1400): String? {
+        val bytes = getBytes(pathAndQuery, readTimeoutMs) ?: return null
         return String(bytes, Charsets.UTF_8)
     }
 
-    private fun getBytes(pathAndQuery: String): ByteArray? {
+    private fun getBytes(pathAndQuery: String, readTimeoutMs: Int = 1400): ByteArray? {
         val sep = if (pathAndQuery.contains('?')) '&' else '?'
         val url = URL("http://127.0.0.1:$PORT$pathAndQuery${sep}token=$token")
         var conn: HttpURLConnection? = null
         return try {
             conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 600
-                readTimeout = 1400
+                readTimeout = readTimeoutMs
                 requestMethod = "GET"
             }
             if (conn.responseCode != 200) return null

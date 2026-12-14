@@ -11,7 +11,7 @@
     <FrameLayout
         android:id="@+id/framePreviewContainer"
         android:layout_width="match_parent"
-        android:layout_height="112dp"
+        android:layout_height="118dp"
         android:background="#060911">
 
         <ImageView
@@ -19,7 +19,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="Live instance preview"
-            android:scaleType="centerCrop" />
+            android:scaleType="fitCenter" />
 
         <TextView
             android:id="@+id/tvPreviewFallback"
@@ -55,7 +55,7 @@
             android:background="#99000000"
             android:paddingHorizontal="6dp"
             android:paddingVertical="2dp"
-            android:text="Tap screen to interact"
+            android:text="Touch &amp; drag directly"
             android:textColor="#E2E8F0"
             android:textSize="9sp"
             android:visibility="gone" />
@@ -112,7 +112,7 @@
         android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="Cap 60% • Rejoin ON (0) • AFK 180s"
+        android:text="Cap 50% • Rejoin ON (0) • AFK 180s"
         android:textColor="#64748B"
         android:textSize="10sp" />
 
@@ -145,7 +145,7 @@
             android:backgroundTint="#1E293B"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minWidth="46dp"
+            android:minWidth="44dp"
             android:paddingHorizontal="8dp"
             android:text="↻"
             android:textColor="#E2E8F0"
@@ -159,7 +159,7 @@
             android:backgroundTint="#1E293B"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minWidth="44dp"
+            android:minWidth="42dp"
             android:paddingHorizontal="8dp"
             android:text="↗"
             android:textColor="#E2E8F0"
@@ -172,7 +172,7 @@
             android:backgroundTint="#1E293B"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minWidth="44dp"
+            android:minWidth="42dp"
             android:paddingHorizontal="8dp"
             android:text="⚙"
             android:textColor="#E2E8F0"

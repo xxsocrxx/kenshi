@@ -15,6 +15,12 @@ class InstanceRepository(context: Context) {
 
     fun hasSavedInstances(): Boolean = prefs.contains("instances_json")
 
+    fun isGatewayCompleted(): Boolean = prefs.getBoolean("gateway_completed", false)
+
+    fun setGatewayCompleted(done: Boolean) {
+        prefs.edit().putBoolean("gateway_completed", done).apply()
+    }
+
     @Synchronized
     fun loadInstances(): MutableList<InstanceConfig> {
         val raw = prefs.getString("instances_json", null)

@@ -54,7 +54,7 @@
             android:layout_marginEnd="6dp"
             android:backgroundTint="#4F46E5"
             android:minWidth="46dp"
-            android:paddingHorizontal="12dp"
+            android:paddingHorizontal="10dp"
             android:text="▶ Start"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
@@ -65,8 +65,8 @@
             android:layout_height="36dp"
             android:layout_marginEnd="6dp"
             android:backgroundTint="#1E293B"
-            android:minWidth="42dp"
-            android:paddingHorizontal="10dp"
+            android:minWidth="40dp"
+            android:paddingHorizontal="8dp"
             android:text="↻"
             android:textColor="#E2E8F0"
             android:textSize="14sp" />
@@ -75,12 +75,24 @@
             android:id="@+id/btnStopAll"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
             android:backgroundTint="#991B1B"
-            android:minWidth="42dp"
-            android:paddingHorizontal="12dp"
+            android:minWidth="40dp"
+            android:paddingHorizontal="10dp"
             android:text="■"
             android:textColor="#FFFFFF"
             android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnExitApp"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:backgroundTint="#334155"
+            android:minWidth="40dp"
+            android:paddingHorizontal="10dp"
+            android:text="⏻"
+            android:textColor="#F8FAFC"
+            android:textSize="13sp" />
     </LinearLayout>
 
     <!-- Tab 1: Sessions -->
@@ -111,8 +123,8 @@
 
             <com.kenshi.multimanager.ui.TelemetryGaugeView
                 android:id="@+id/gaugeTelemetry"
-                android:layout_width="70dp"
-                android:layout_height="70dp"
+                android:layout_width="68dp"
+                android:layout_height="68dp"
                 android:layout_marginEnd="16dp" />
 
             <LinearLayout
@@ -236,6 +248,25 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
+        <!-- Focus Instance Selector Bar -->
+        <HorizontalScrollView
+            android:id="@+id/scrollFocusSelector"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:scrollbars="none"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/rowViewSwitcher">
+
+            <LinearLayout
+                android:id="@+id/rowFocusChips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
         <!-- Empty State -->
         <LinearLayout
             android:id="@+id/layoutEmptySessions"
@@ -249,7 +280,7 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/rowViewSwitcher">
+            app:layout_constraintTop_toBottomOf="@id/scrollFocusSelector">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -287,7 +318,7 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/rowViewSwitcher" />
+            app:layout_constraintTop_toBottomOf="@id/scrollFocusSelector" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
@@ -420,7 +451,7 @@
                 android:textColorHint="#64748B"
                 android:textSize="13sp" />
 
-            <Switch
+            <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/swKeepAwake"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -429,7 +460,7 @@
                 android:textColor="#E2E8F0"
                 android:textSize="13sp" />
 
-            <Switch
+            <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/swFloatingBubble"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -469,9 +500,20 @@
                     android:id="@+id/btnTestRoot"
                     android:layout_width="0dp"
                     android:layout_height="40dp"
+                    android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:backgroundTint="#1E293B"
-                    android:text="Test Root &amp; Daemon"
+                    android:text="Test Root &amp; VD"
+                    android:textColor="#E2E8F0"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnOpenGateway"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#1E293B"
+                    android:text="Cek Syarat"
                     android:textColor="#E2E8F0"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -534,5 +576,291 @@
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
+
+    <!-- Pre-Flight Startup Gateway Overlay -->
+    <ScrollView
+        android:id="@+id/layoutGateway"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="#090D16"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Persiapan Sistem (Gateway)"
+                android:textColor="#F8FAFC"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Pastikan syarat di bawah sudah aktif sebelum menjalankan multi-instance AFK di Redfinger."
+                android:textColor="#94A3B8"
+                android:textSize="12sp" />
+
+            <!-- Requirement 1: Root Access -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_card_dark"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="1. Akses Root (su)"
+                        android:textColor="#F8FAFC"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvGwRootStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="CHECKING..."
+                        android:textColor="#F59E0B"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvGwRootDetail"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Jika belum aktif, buka Settings Redfinger → Root Permission → aktifkan untuk Kenshi Multi-Manager, lalu tekan Cek Ulang."
+                    android:textColor="#94A3B8"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Requirement 2: VirtualDisplay Daemon -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_card_dark"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="2. Engine Live VirtualDisplay (UID 1000)"
+                        android:textColor="#F8FAFC"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvGwVdStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="WAITING"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvGwVdDetail"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Menjalankan banyak Roblox terisolasi di dalam kartu preview tanpa membuka layar utama."
+                    android:textColor="#94A3B8"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Requirement 3: Battery Optimization -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_card_dark"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="3. Battery Optimization"
+                            android:textColor="#F8FAFC"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvGwBatteryStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="CHECKING"
+                            android:textColor="#F59E0B"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Set ke Unrestricted / Jangan Optimalkan agar service Auto-Rejoin tidak dimatikan Android saat AFK lama."
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnGwBatteryFix"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="8dp"
+                    android:backgroundTint="#1E293B"
+                    android:text="Matikan"
+                    android:textColor="#F8FAFC"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Requirement 4: Overlay Permission -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_card_dark"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="4. Floating Overlay (Opsional)"
+                            android:textColor="#F8FAFC"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvGwOverlayStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="OPSIONAL"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Menampilkan tombol mengambang '⇄ Sessions' saat kamu klik Jump Fullscreen ke Roblox."
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnGwOverlayFix"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="8dp"
+                    android:backgroundTint="#1E293B"
+                    android:text="Izinkan"
+                    android:textColor="#F8FAFC"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnGwRecheck"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#1E293B"
+                    android:text="↻ Cek Ulang Persyaratan"
+                    android:textColor="#F8FAFC"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnGwExitApp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:backgroundTint="#7F1D1D"
+                    android:text="⏻ Tutup Total"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnGwEnterApp"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="10dp"
+                android:backgroundTint="#10B981"
+                android:enabled="false"
+                android:text="Mulai Masuk Aplikasi →"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+        </LinearLayout>
+    </ScrollView>
 
 </androidx.constraintlayout.widget.ConstraintLayout>
