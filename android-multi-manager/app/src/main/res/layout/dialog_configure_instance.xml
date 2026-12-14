@@ -9,26 +9,73 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Instance Name"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
         <EditText
             android:id="@+id/etAccountLabel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Instance / Account label"
+            android:hint="Instance 1 (@Account)"
             android:inputType="text" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Target Roblox Clone Package"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <Spinner
+            android:id="@+id/spPackagePicker"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" />
+
+        <EditText
+            android:id="@+id/etCustomPackage"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="Package name (e.g. com.roblox.client1)"
+            android:inputType="textNoSuggestions" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Place ID or Private Server Link"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
         <EditText
             android:id="@+id/etPlaceIdOrLink"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:hint="Place ID or Roblox game link"
+            android:layout_marginTop="4dp"
+            android:hint="https://www.roblox.com/share?code=...&amp;type=Server or Place ID"
             android:inputType="textUri" />
+
+        <TextView
+            android:id="@+id/tvParsedLinkPreview"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Detected: Roblox Home"
+            android:textColor="#38BDF8"
+            android:textSize="11sp" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:text="Performance Profile"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <Spinner
@@ -43,6 +90,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:text="CPU Cap: 60%"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <SeekBar
@@ -56,30 +104,76 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Auto-Rejoin on Drop" />
+            android:text="Auto-Rejoin on Crash / Kick" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Scheduled Refresh Rejoin"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <Spinner
+            android:id="@+id/spScheduledRejoin"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" />
 
         <Switch
             android:id="@+id/swAutoTap"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="Auto-Tapper Schedule" />
+            android:layout_marginTop="10dp"
+            android:text="Anti-20-Min AFK Auto-Tapper" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnPreset3s"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:text="3s Fast"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnPreset60s"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:text="60s"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnPreset180s"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1.3"
+                android:text="180s Anti-AFK"
+                android:textSize="10sp" />
+        </LinearLayout>
 
         <EditText
-            android:id="@+id/etTapInterval"
+            android:id="@+id/etTapIntervalSec"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:hint="Tap interval (ms, min 100)"
+            android:hint="Auto-tap interval in seconds (1 - 900)"
             android:inputType="number" />
 
-        <EditText
-            android:id="@+id/etAutoExecScript"
+        <Switch
+            android:id="@+id/swAntiAfkSwipe"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:hint="Auto-execute script snippet / note"
-            android:inputType="textMultiLine" />
+            android:layout_marginTop="6dp"
+            android:text="Include micro-swipe jitter (resets 20m idle timer)" />
 
     </LinearLayout>
 </ScrollView>

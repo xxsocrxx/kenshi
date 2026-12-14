@@ -2,34 +2,61 @@ package com.kenshi.multimanager.model
 
 enum class LiveViewMode(val label: String, val spanCount: Int) {
     GRID("Grid", 2),
-    WALL("Wall", 3),
+    WALL("Wall", 2),
     LIST("List", 1),
     FOCUS("Focus", 1)
 }
 
-enum class PerformanceProfile(val label: String, val defaultCpuCapPercent: Int) {
-    ULTRA_SAVER("Ultra Saver", 35),
-    BALANCED("Balanced", 60),
-    PERFORMANCE("Performance", 85)
+enum class PerformanceProfile(
+    val label: String,
+    val defaultCpuCapPercent: Int,
+    val virtualWidth: Int,
+    val virtualHeight: Int,
+    val virtualDpi: Int,
+    val niceLevel: Int
+) {
+    ULTRA_SAVER("Ultra Saver", 35, 480, 270, 120, 10),
+    BALANCED("Balanced", 60, 640, 360, 140, 4),
+    PERFORMANCE("Performance", 85, 854, 480, 160, 0)
 }
 
 data class TapPoint(
     val xRatio: Float,
-    val yRatio: Float,
-    val intervalMs: Long = 1000L
+    val yRatio: Float
 )
+
+enum class InstanceState(val label: String) {
+    STOPPED("Stopped"),
+    QUEUED("Queued"),
+    STARTING("Starting"),
+    IN_GAME("In game"),
+    REJOINING("Rejoining"),
+    ERROR("Error")
+}
 
 data class InstanceConfig(
     val id: String,
     val accountLabel: String,
-    val placeIdOrLink: String,
+    val packageName: String = "com.roblox.client",
+    val placeIdOrLink: String = "",
     val autoRejoin: Boolean = true,
-    val autoTapEnabled: Boolean = false,
-    val tapIntervalMs: Long = 1000L,
-    val tapPoints: List<TapPoint> = emptyList(),
-    val autoExecuteScript: String = "",
+    val scheduledRejoinMinutes: Int = 0,
+    val autoTapEnabled: Boolean = true,
+    val tapIntervalSec: Int = 180,
+    val antiAfkJumpSwipe: Boolean = true,
+    val tapPoints: List<TapPoint> = listOf(TapPoint(0.5f, 0.65f)),
     val cpuCapPercent: Int = 60,
     val performanceProfile: PerformanceProfile = PerformanceProfile.BALANCED,
     val isRunning: Boolean = false,
-    val statusText: String = "Idle"
+    val virtualDisplayId: Int = -1,
+    val rejoinCount: Int = 0,
+    val startedAtEpochMs: Long = 0L,
+    val statusText: String = "Stopped"
+)
+
+data class GlobalSettings(
+    val staggerDelaySec: Int = 10,
+    val keepScreenAwake: Boolean = true,
+    val defaultTargetLink: String = "",
+    val showFloatingBubble: Boolean = true
 )

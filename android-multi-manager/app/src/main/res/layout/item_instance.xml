@@ -3,85 +3,179 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_margin="4dp"
-    android:background="#151C2C"
+    android:background="@drawable/bg_card_dark"
     android:orientation="vertical"
-    android:padding="10dp">
+    android:padding="8dp">
 
-    <TextView
-        android:id="@+id/tvAccountTitle"
+    <!-- Live Preview Box (hidden in List mode) -->
+    <FrameLayout
+        android:id="@+id/framePreviewContainer"
+        android:layout_width="match_parent"
+        android:layout_height="112dp"
+        android:background="#060911">
+
+        <ImageView
+            android:id="@+id/ivLivePreview"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Live instance preview"
+            android:scaleType="centerCrop" />
+
+        <TextView
+            android:id="@+id/tvPreviewFallback"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:padding="8dp"
+            android:text="Stopped"
+            android:textColor="#64748B"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/tvAutoTappingBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="6dp"
+            android:background="@drawable/bg_badge_tapping"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
+            android:text="● AUTO TAPPING"
+            android:textColor="#FFFFFF"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvFocusTouchHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="6dp"
+            android:background="#99000000"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="2dp"
+            android:text="Tap screen to interact"
+            android:textColor="#E2E8F0"
+            android:textSize="9sp"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- Title + Status Pill -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Instance 1"
-        android:textColor="#F8FAFC"
-        android:textSize="14sp"
-        android:textStyle="bold" />
+        android:layout_marginTop="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvAccountTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Instance 1"
+            android:textColor="#F8FAFC"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvStatePill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_badge_green"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="2dp"
+            android:text="● Stopped"
+            android:textColor="#94A3B8"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <TextView
-        android:id="@+id/tvTargetInfo"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:text="Target: Roblox Home"
-        android:textColor="#94A3B8"
-        android:textSize="11sp" />
-
-    <TextView
-        android:id="@+id/tvStatusBadge"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="Idle"
-        android:textColor="#38BDF8"
-        android:textSize="11sp" />
-
-    <TextView
-        android:id="@+id/tvCpuBadge"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:text="CPU Cap: 60%"
-        android:textColor="#CBD5E1"
-        android:textSize="11sp" />
-
-    <TextView
-        android:id="@+id/tvScriptPreview"
+        android:id="@+id/tvPackageAndTarget"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="Auto-Exec: (none)"
-        android:textColor="#64748B"
-        android:textSize="11sp" />
+        android:text="com.roblox.client • Roblox Home"
+        android:textColor="#94A3B8"
+        android:textSize="10sp" />
 
+    <TextView
+        android:id="@+id/tvMetricsLine"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="Cap 60% • Rejoin ON (0) • AFK 180s"
+        android:textColor="#64748B"
+        android:textSize="10sp" />
+
+    <!-- Action Controls -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:orientation="horizontal">
 
         <Button
             android:id="@+id/btnStartStop"
             android:layout_width="0dp"
-            android:layout_height="34dp"
+            android:layout_height="32dp"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
+            android:backgroundTint="#4F46E5"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="4dp"
             android:text="Start"
-            android:textSize="11sp" />
+            android:textColor="#FFFFFF"
+            android:textSize="10sp" />
 
         <Button
             android:id="@+id/btnRejoin"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="32dp"
             android:layout_marginEnd="4dp"
-            android:text="Rejoin"
+            android:backgroundTint="#1E293B"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="46dp"
+            android:paddingHorizontal="8dp"
+            android:text="↻"
+            android:textColor="#E2E8F0"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnJumpMain"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginEnd="4dp"
+            android:backgroundTint="#1E293B"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="44dp"
+            android:paddingHorizontal="8dp"
+            android:text="↗"
+            android:textColor="#E2E8F0"
             android:textSize="11sp" />
 
         <Button
             android:id="@+id/btnConfigure"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:text="Edit"
+            android:layout_height="32dp"
+            android:backgroundTint="#1E293B"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="44dp"
+            android:paddingHorizontal="8dp"
+            android:text="⚙"
+            android:textColor="#E2E8F0"
             android:textSize="11sp" />
     </LinearLayout>
 

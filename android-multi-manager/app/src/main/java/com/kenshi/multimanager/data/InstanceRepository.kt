@@ -1,6 +1,7 @@
 package com.kenshi.multimanager.data
 
 import android.content.Context
+import com.kenshi.multimanager.model.GlobalSettings
 import com.kenshi.multimanager.model.InstanceConfig
 import com.kenshi.multimanager.model.PerformanceProfile
 import com.kenshi.multimanager.model.TapPoint
@@ -9,13 +10,23 @@ import org.json.JSONObject
 
 class InstanceRepository(context: Context) {
 
-    private val prefs = context.getSharedPreferences("kenshi_instances_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("kenshi_instances_prefs_v2", Context.MODE_PRIVATE)
+    private val legacyPrefs = context.getSharedPreferences("kenshi_instances_prefs", Context.MODE_PRIVATE)
 
+    fun hasSavedInstances(): Boolean = prefs.contains("instances_json")
+
+    @Synchronized
     fun loadInstances(): MutableList<InstanceConfig> {
         val raw = prefs.getString("instances_json", null)
-        if (raw.isNullOrBlank()) {
-            return createDefaultInstances().also { saveInstances(it) }
+        if (raw == null) {
+            val migrated = migrateFromLegacy()
+            if (migrated.isNotEmpty()) {
+                saveInstances(migrated)
+                return migrated
+            }
+            return mutableListOf()
         }
+        if (raw.isBlank()) return mutableListOf()
         return try {
             val arr = JSONArray(raw)
             val result = mutableListOf<InstanceConfig>()
@@ -27,11 +38,13 @@ class InstanceRepository(context: Context) {
                     val tObj = tapArr.getJSONObject(t)
                     taps.add(
                         TapPoint(
-                            xRatio = tObj.optDouble("xRatio", 0.5).toFloat(),
-                            yRatio = tObj.optDouble("yRatio", 0.5).toFloat(),
-                            intervalMs = tObj.optLong("intervalMs", 1000L)
+                            xRatio = tObj.optDouble("xRatio", 0.5).toFloat().coerceIn(0.02f, 0.98f),
+                            yRatio = tObj.optDouble("yRatio", 0.65).toFloat().coerceIn(0.02f, 0.98f)
                         )
                     )
+                }
+                if (taps.isEmpty()) {
+                    taps.add(TapPoint(0.5f, 0.65f))
                 }
                 val profileName = obj.optString("performanceProfile", PerformanceProfile.BALANCED.name)
                 val profile = runCatching { PerformanceProfile.valueOf(profileName) }
@@ -40,40 +53,52 @@ class InstanceRepository(context: Context) {
                 result.add(
                     InstanceConfig(
                         id = obj.optString("id", "inst_${i + 1}"),
-                        accountLabel = obj.optString("accountLabel", "Account ${i + 1}"),
+                        accountLabel = obj.optString("accountLabel", "Instance ${i + 1}"),
+                        packageName = obj.optString("packageName", "com.roblox.client")
+                            .ifBlank { "com.roblox.client" },
                         placeIdOrLink = obj.optString("placeIdOrLink", ""),
                         autoRejoin = obj.optBoolean("autoRejoin", true),
-                        autoTapEnabled = obj.optBoolean("autoTapEnabled", false),
-                        tapIntervalMs = obj.optLong("tapIntervalMs", 1000L),
+                        scheduledRejoinMinutes = obj.optInt("scheduledRejoinMinutes", 0).coerceAtLeast(0),
+                        autoTapEnabled = obj.optBoolean("autoTapEnabled", true),
+                        tapIntervalSec = obj.optInt("tapIntervalSec", 180).coerceIn(1, 900),
+                        antiAfkJumpSwipe = obj.optBoolean("antiAfkJumpSwipe", true),
                         tapPoints = taps,
-                        autoExecuteScript = obj.optString("autoExecuteScript", ""),
                         cpuCapPercent = obj.optInt("cpuCapPercent", profile.defaultCpuCapPercent).coerceIn(10, 100),
                         performanceProfile = profile,
                         isRunning = obj.optBoolean("isRunning", false),
-                        statusText = obj.optString("statusText", "Idle")
+                        virtualDisplayId = obj.optInt("virtualDisplayId", -1),
+                        rejoinCount = obj.optInt("rejoinCount", 0).coerceAtLeast(0),
+                        startedAtEpochMs = obj.optLong("startedAtEpochMs", 0L).coerceAtLeast(0L),
+                        statusText = obj.optString("statusText", "Stopped")
                     )
                 )
             }
-            if (result.isEmpty()) createDefaultInstances() else result
+            result
         } catch (_: Exception) {
-            createDefaultInstances()
+            mutableListOf()
         }
     }
 
+    @Synchronized
     fun saveInstances(instances: List<InstanceConfig>) {
         val arr = JSONArray()
         for (item in instances) {
             val obj = JSONObject()
             obj.put("id", item.id)
             obj.put("accountLabel", item.accountLabel)
+            obj.put("packageName", item.packageName)
             obj.put("placeIdOrLink", item.placeIdOrLink)
             obj.put("autoRejoin", item.autoRejoin)
+            obj.put("scheduledRejoinMinutes", item.scheduledRejoinMinutes.coerceAtLeast(0))
             obj.put("autoTapEnabled", item.autoTapEnabled)
-            obj.put("tapIntervalMs", item.tapIntervalMs)
-            obj.put("autoExecuteScript", item.autoExecuteScript)
+            obj.put("tapIntervalSec", item.tapIntervalSec.coerceIn(1, 900))
+            obj.put("antiAfkJumpSwipe", item.antiAfkJumpSwipe)
             obj.put("cpuCapPercent", item.cpuCapPercent.coerceIn(10, 100))
             obj.put("performanceProfile", item.performanceProfile.name)
             obj.put("isRunning", item.isRunning)
+            obj.put("virtualDisplayId", item.virtualDisplayId)
+            obj.put("rejoinCount", item.rejoinCount.coerceAtLeast(0))
+            obj.put("startedAtEpochMs", item.startedAtEpochMs.coerceAtLeast(0L))
             obj.put("statusText", item.statusText)
 
             val tapArr = JSONArray()
@@ -81,7 +106,6 @@ class InstanceRepository(context: Context) {
                 val tObj = JSONObject()
                 tObj.put("xRatio", tp.xRatio.toDouble())
                 tObj.put("yRatio", tp.yRatio.toDouble())
-                tObj.put("intervalMs", tp.intervalMs)
                 tapArr.put(tObj)
             }
             obj.put("tapPoints", tapArr)
@@ -90,30 +114,63 @@ class InstanceRepository(context: Context) {
         prefs.edit().putString("instances_json", arr.toString()).apply()
     }
 
-    private fun createDefaultInstances(): MutableList<InstanceConfig> = mutableListOf(
-        InstanceConfig(
-            id = "inst_1",
-            accountLabel = "Instance 1 (@MainFarm)",
-            placeIdOrLink = "2753915549",
-            autoRejoin = true,
-            autoTapEnabled = true,
-            tapIntervalMs = 750L,
-            tapPoints = listOf(TapPoint(0.5f, 0.72f, 750L)),
-            autoExecuteScript = "print('Kenshi AutoExec #1')",
-            cpuCapPercent = 65,
-            performanceProfile = PerformanceProfile.BALANCED
-        ),
-        InstanceConfig(
-            id = "inst_2",
-            accountLabel = "Instance 2 (@AltAFK)",
-            placeIdOrLink = "",
-            autoRejoin = true,
-            autoTapEnabled = false,
-            tapIntervalMs = 1200L,
-            tapPoints = listOf(TapPoint(0.8f, 0.8f, 1200L)),
-            autoExecuteScript = "",
-            cpuCapPercent = 35,
-            performanceProfile = PerformanceProfile.ULTRA_SAVER
-        )
-    )
+    @Synchronized
+    fun loadGlobalSettings(): GlobalSettings {
+        val raw = prefs.getString("global_settings_json", null) ?: return GlobalSettings()
+        return try {
+            val obj = JSONObject(raw)
+            GlobalSettings(
+                staggerDelaySec = obj.optInt("staggerDelaySec", 10).coerceIn(3, 60),
+                keepScreenAwake = obj.optBoolean("keepScreenAwake", true),
+                defaultTargetLink = obj.optString("defaultTargetLink", ""),
+                showFloatingBubble = obj.optBoolean("showFloatingBubble", true)
+            )
+        } catch (_: Exception) {
+            GlobalSettings()
+        }
+    }
+
+    @Synchronized
+    fun saveGlobalSettings(settings: GlobalSettings) {
+        val obj = JSONObject()
+        obj.put("staggerDelaySec", settings.staggerDelaySec.coerceIn(3, 60))
+        obj.put("keepScreenAwake", settings.keepScreenAwake)
+        obj.put("defaultTargetLink", settings.defaultTargetLink)
+        obj.put("showFloatingBubble", settings.showFloatingBubble)
+        prefs.edit().putString("global_settings_json", obj.toString()).apply()
+    }
+
+    private fun migrateFromLegacy(): MutableList<InstanceConfig> {
+        val raw = legacyPrefs.getString("instances_json", null) ?: return mutableListOf()
+        return try {
+            val arr = JSONArray(raw)
+            val result = mutableListOf<InstanceConfig>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val profileName = obj.optString("performanceProfile", PerformanceProfile.BALANCED.name)
+                val profile = runCatching { PerformanceProfile.valueOf(profileName) }
+                    .getOrDefault(PerformanceProfile.BALANCED)
+                val legacyMs = obj.optLong("tapIntervalMs", 180000L)
+                val intervalSec = ((legacyMs / 1000L).toInt()).coerceIn(1, 900)
+                result.add(
+                    InstanceConfig(
+                        id = obj.optString("id", "inst_${i + 1}"),
+                        accountLabel = obj.optString("accountLabel", "Instance ${i + 1}"),
+                        packageName = obj.optString("packageName", "com.roblox.client"),
+                        placeIdOrLink = obj.optString("placeIdOrLink", ""),
+                        autoRejoin = obj.optBoolean("autoRejoin", true),
+                        autoTapEnabled = obj.optBoolean("autoTapEnabled", true),
+                        tapIntervalSec = if (intervalSec <= 2) 180 else intervalSec,
+                        cpuCapPercent = obj.optInt("cpuCapPercent", profile.defaultCpuCapPercent).coerceIn(10, 100),
+                        performanceProfile = profile,
+                        isRunning = false,
+                        statusText = "Stopped"
+                    )
+                )
+            }
+            result
+        } catch (_: Exception) {
+            mutableListOf()
+        }
+    }
 }
