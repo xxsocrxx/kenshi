@@ -25,6 +25,11 @@ data class InstanceRuntime(
     val startedAtEpochMs: Long = 0L,
     val rejoinCount: Int = 0,
     val tapCycleIndex: Int = 0,
+    val tapCount: Int = 0,
+    val nextTapInSec: Int = 0,
+    val lastAutoTapAtMs: Long = 0L,
+    val teleportingSinceMs: Long = 0L,
+    val lastLogReason: String = "",
     val latestFrame: Bitmap? = null,
     val statusNote: String = "Stopped"
 )
@@ -39,6 +44,12 @@ object SessionRuntimeState {
 
     @Volatile
     var daemonConnected: Boolean = false
+
+    @Volatile
+    var activeFocusedInstanceId: String? = null
+
+    @Volatile
+    var isRecordingTap: Boolean = false
 
     val runtimeById = ConcurrentHashMap<String, InstanceRuntime>()
     private val listeners = CopyOnWriteArraySet<() -> Unit>()

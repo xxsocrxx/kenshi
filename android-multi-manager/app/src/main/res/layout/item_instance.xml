@@ -7,6 +7,117 @@
     android:orientation="vertical"
     android:padding="6dp">
 
+    <!-- Focus-Only Action Controls (Placed ABOVE preview so Landscape never requires scrolling!) -->
+    <HorizontalScrollView
+        android:id="@+id/scrollFocusControls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:fillViewport="true"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/rowFocusControls"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnFocusStartStop"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#4F46E5"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="52dp"
+                android:paddingHorizontal="8dp"
+                android:text="Start"
+                android:textColor="#FFFFFF"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnFocusRejoin"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#1E293B"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="36dp"
+                android:paddingHorizontal="8dp"
+                android:text="↻"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnFocusToggleTap"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#10B981"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="⚡ Tap ON"
+                android:textColor="#FFFFFF"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnFocusRecTap"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#0F766E"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="🎯 Rec Tap"
+                android:textColor="#FFFFFF"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnFocusTestTap"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#0369A1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="Tes Tap"
+                android:textColor="#FFFFFF"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnFocusRotate"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#1E293B"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="36dp"
+                android:paddingHorizontal="8dp"
+                android:text="⟳"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnFocusZoom"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:backgroundTint="#6366F1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="🔍 Zoom"
+                android:textColor="#FFFFFF"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
     <!-- Exact Aspect-Ratio Live Preview (0 black bars) -->
     <com.kenshi.multimanager.ui.AspectRatioFrameLayout
         android:id="@+id/framePreviewContainer"
@@ -124,83 +235,6 @@
             android:maxLines="1"
             android:text="RAM 0.00/2.0G • CPU 0%/50% • Up 0m"
             android:textColor="#64748B"
-            android:textSize="10sp" />
-    </LinearLayout>
-
-    <!-- Focus-Only Action Controls -->
-    <LinearLayout
-        android:id="@+id/rowFocusControls"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:orientation="horizontal"
-        android:visibility="gone">
-
-        <Button
-            android:id="@+id/btnFocusStartStop"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:backgroundTint="#4F46E5"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingHorizontal="6dp"
-            android:text="Start"
-            android:textColor="#FFFFFF"
-            android:textSize="10sp" />
-
-        <Button
-            android:id="@+id/btnFocusRejoin"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="#1E293B"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="40dp"
-            android:paddingHorizontal="8dp"
-            android:text="↻"
-            android:textColor="#E2E8F0"
-            android:textSize="12sp" />
-
-        <Button
-            android:id="@+id/btnFocusToggleTap"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="#10B981"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="⚡ Tap ON"
-            android:textColor="#FFFFFF"
-            android:textSize="10sp" />
-
-        <Button
-            android:id="@+id/btnFocusRotate"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="#1E293B"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="40dp"
-            android:paddingHorizontal="8dp"
-            android:text="⟳"
-            android:textColor="#E2E8F0"
-            android:textSize="12sp" />
-
-        <Button
-            android:id="@+id/btnFocusZoom"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:backgroundTint="#6366F1"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingHorizontal="10dp"
-            android:text="🔍 Zoom"
-            android:textColor="#FFFFFF"
             android:textSize="10sp" />
     </LinearLayout>
 

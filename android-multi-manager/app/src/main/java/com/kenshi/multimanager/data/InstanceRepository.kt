@@ -44,13 +44,13 @@ class InstanceRepository(context: Context) {
                     val tObj = tapArr.getJSONObject(t)
                     taps.add(
                         TapPoint(
-                            xRatio = tObj.optDouble("xRatio", 0.5).toFloat().coerceIn(0.02f, 0.98f),
-                            yRatio = tObj.optDouble("yRatio", 0.65).toFloat().coerceIn(0.02f, 0.98f)
+                            xRatio = tObj.optDouble("xRatio", 0.88).toFloat().coerceIn(0.02f, 0.98f),
+                            yRatio = tObj.optDouble("yRatio", 0.76).toFloat().coerceIn(0.02f, 0.98f)
                         )
                     )
                 }
                 if (taps.isEmpty()) {
-                    taps.add(TapPoint(0.5f, 0.65f))
+                    taps.add(TapPoint(0.88f, 0.76f))
                 }
                 val profileName = obj.optString("performanceProfile", PerformanceProfile.BALANCED.name)
                 val profile = runCatching { PerformanceProfile.valueOf(profileName) }
@@ -170,7 +170,12 @@ class InstanceRepository(context: Context) {
                 globalScheduledRejoinMin = obj.optInt("globalScheduledRejoinMin", 0).coerceAtLeast(0),
                 globalAutoTap = obj.optBoolean("globalAutoTap", true),
                 globalTapIntervalSec = obj.optInt("globalTapIntervalSec", 180).coerceIn(1, 900),
-                globalAntiAfkSwipe = obj.optBoolean("globalAntiAfkSwipe", true)
+                globalAntiAfkSwipe = obj.optBoolean("globalAntiAfkSwipe", true),
+                screenOrientationMode = obj.optInt("screenOrientationMode", 2).coerceIn(0, 2),
+                targetSmallestWidthDp = obj.optInt("targetSmallestWidthDp", 540).coerceIn(320, 960),
+                autoApplyDisplayTweaks = obj.optBoolean("autoApplyDisplayTweaks", false),
+                focusBoostEnabled = obj.optBoolean("focusBoostEnabled", true),
+                forceLowGraphicsXml = obj.optBoolean("forceLowGraphicsXml", false)
             )
         } catch (_: Exception) {
             GlobalSettings()
@@ -192,6 +197,11 @@ class InstanceRepository(context: Context) {
         obj.put("globalAutoTap", settings.globalAutoTap)
         obj.put("globalTapIntervalSec", settings.globalTapIntervalSec.coerceIn(1, 900))
         obj.put("globalAntiAfkSwipe", settings.globalAntiAfkSwipe)
+        obj.put("screenOrientationMode", settings.screenOrientationMode.coerceIn(0, 2))
+        obj.put("targetSmallestWidthDp", settings.targetSmallestWidthDp.coerceIn(320, 960))
+        obj.put("autoApplyDisplayTweaks", settings.autoApplyDisplayTweaks)
+        obj.put("focusBoostEnabled", settings.focusBoostEnabled)
+        obj.put("forceLowGraphicsXml", settings.forceLowGraphicsXml)
         prefs.edit().putString("global_settings_json", obj.toString()).apply()
     }
 

@@ -313,34 +313,155 @@ object RootShell {
         return launcherRes.exitCode == 0
     }
 
-    fun sendAntiAfkInput(displayId: Int, x: Int, y: Int, withSwipeJitter: Boolean) {
+    fun sendAntiAfkInput(displayId: Int, x: Int, y: Int, withSwipeJitter: Boolean): Boolean {
         val safeX = x.coerceAtLeast(1)
         val safeY = y.coerceAtLeast(1)
         if (displayId > 0) {
-            if (DaemonClient.injectTouch(displayId, "tap", safeX.toFloat(), safeY.toFloat(), 0L)) {
+            var injected = DaemonClient.injectTouch(displayId, "tap", safeX.toFloat(), safeY.toFloat(), 0L)
+            if (injected) {
                 if (withSwipeJitter) {
                     val now = System.currentTimeMillis()
                     DaemonClient.injectTouch(displayId, "down", safeX.toFloat(), safeY.toFloat(), now)
-                    DaemonClient.injectTouch(displayId, "move", (safeX + 26).toFloat(), safeY.toFloat(), now)
-                    DaemonClient.injectTouch(displayId, "up", (safeX + 26).toFloat(), safeY.toFloat(), now)
+                    DaemonClient.injectTouch(displayId, "move", (safeX + 26).toFloat(), (safeY - 12).coerceAtLeast(1).toFloat(), now)
+                    DaemonClient.injectTouch(displayId, "up", (safeX + 26).toFloat(), (safeY - 12).coerceAtLeast(1).toFloat(), now)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        exec("input -d $displayId keyevent 62 >/dev/null 2>&1 || true", timeoutMs = 2500L)
+                    }
                 }
-                return
+                return true
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val tapRes = exec("input -d $displayId tap $safeX $safeY", timeoutMs = 4000L)
                 if (tapRes.exitCode == 0 && !tapRes.output.contains("Error", ignoreCase = true)) {
+                    injected = true
                     if (withSwipeJitter) {
                         exec("input -d $displayId swipe $safeX $safeY ${safeX + 24} $safeY 120", timeoutMs = 4000L)
+                        exec("input -d $displayId keyevent 62 >/dev/null 2>&1 || true", timeoutMs = 2500L)
                     }
-                    return
                 }
             }
-            return
+            return injected
         }
 
-        exec("input tap $safeX $safeY", timeoutMs = 4000L)
+        val tapRes = exec("input tap $safeX $safeY", timeoutMs = 4000L)
         if (withSwipeJitter) {
             exec("input swipe $safeX $safeY ${safeX + 24} $safeY 120", timeoutMs = 4000L)
+            exec("input keyevent 62 >/dev/null 2>&1 || true", timeoutMs = 2500L)
+        }
+        return tapRes.exitCode == 0
+    }
+
+    /**
+     * System-wide screen orientation helper for Redfinger landscape/portrait lock.
+     * mode: 0 = Auto, 1 = Portrait (user_rotation 0), 2 = Landscape (user_rotation 1).
+     */
+    fun applyScreenOrientationLock(mode: Int): Boolean {
+        val cmd = when (mode) {
+            2 -> "settings put system accelerometer_rotation 0\nsettings put system user_rotation 1"
+            1 -> "settings put system accelerometer_rotation 0\nsettings put system user_rotation 0"
+            else -> "settings put system accelerometer_rotation 1"
+        }
+        return exec(cmd, timeoutMs = 3000L).exitCode == 0
+    }
+
+    /**
+     * Converts desired Developer Options "Smallest Width" (e.g. 540dp / 560dp / 360dp)
+     * into exact `wm density` based on the device's active resolution.
+     * targetDp <= 0 resets density back to hardware default.
+     */
+    fun applySmallestWidthDp(targetDp: Int): Pair<Boolean, String> {
+        if (targetDp <= 0) {
+            val res = exec("wm density reset", timeoutMs = 3000L)
+            return Pair(res.exitCode == 0, "DPI direset ke default ROM")
+        }
+        val sizeOut = exec("wm size", timeoutMs = 2500L).output
+        val overrideMatch = Regex("""Override size:\s*(\d+)x(\d+)""").find(sizeOut)
+        val physMatch = Regex("""Physical size:\s*(\d+)x(\d+)""").find(sizeOut)
+        val m = overrideMatch ?: physMatch
+            ?: return Pair(false, "Gagal membaca resolusi wm size")
+        val w = m.groupValues[1].toIntOrNull() ?: 720
+        val h = m.groupValues[2].toIntOrNull() ?: 1280
+        val minDim = minOf(w, h).coerceAtLeast(240)
+        val targetDensity = ((minDim * 160f) / targetDp.coerceIn(320, 960)).toInt().coerceIn(120, 640)
+        val res = exec("wm density $targetDensity", timeoutMs = 3000L)
+        return Pair(
+            res.exitCode == 0,
+            if (res.exitCode == 0) "Smallest Width ~${targetDp}dp (density=$targetDensity, ${w}x${h})"
+            else "wm density gagal: ${res.output}"
+        )
+    }
+
+    /**
+     * Optional GlobalBasicSettings_13.xml low-graphics patch (only run when user explicitly enables it).
+     */
+    fun patchLowGraphicsXml(packageName: String) {
+        val safePkg = sanitizeShellArg(packageName)
+        if (safePkg.isBlank()) return
+        val cmd = """
+            for base in "/data/data/$safePkg/files" "/data/user/0/$safePkg/files"; do
+              for f in "${'$'}base/GlobalBasicSettings_13.xml" "${'$'}base/appData/GlobalBasicSettings_13.xml"; do
+                if [ -f "${'$'}f" ]; then
+                  sed -i -E 's/(<int name="SavedQualityLevel">)[^<]*(<\/int>)/\11\2/g' "${'$'}f" 2>/dev/null || true
+                  sed -i -E 's/(<int name="GraphicsQualityLevel">)[^<]*(<\/int>)/\11\2/g' "${'$'}f" 2>/dev/null || true
+                  sed -i -E 's/(<int name="QualityLevel">)[^<]*(<\/int>)/\11\2/g' "${'$'}f" 2>/dev/null || true
+                fi
+              done
+            done
+        """.trimIndent()
+        exec(cmd, timeoutMs = 3000L)
+    }
+
+    /**
+     * Injects a .ROBLOSECURITY cookie into the package WebView SQLite cookie database if sqlite3 is available.
+     * Supports raw cookie or `user:pass:_|WARNING:...` format.
+     */
+    fun injectRobloxCookie(packageName: String, rawInput: String): Pair<Boolean, String> {
+        val safePkg = sanitizeShellArg(packageName)
+        if (safePkg.isBlank()) return Pair(false, "Package tidak valid")
+        val trimmed = rawInput.trim()
+        val idx = trimmed.indexOf("_|WARNING:")
+        val cookie = if (idx >= 0) trimmed.substring(idx).trim() else trimmed
+        if (!cookie.startsWith("_|WARNING:") || cookie.length < 40) {
+            return Pair(false, "Format cookie harus diawali _|WARNING:-DO-NOT-SHARE-THIS...")
+        }
+        val sqlSafeCookie = cookie.replace("'", "''")
+        val nowSec = System.currentTimeMillis() / 1000L
+        // Chrome WebView timestamp uses microseconds since Jan 1, 1601
+        val createdUtc = (nowSec + 11644473600L) * 1_000_000L
+        val expiresUtc = createdUtc + (365L * 24L * 3600L * 1_000_000L)
+
+        val script = """
+            if ! command -v sqlite3 >/dev/null 2>&1; then
+              echo "NO_SQLITE3"
+              exit 2
+            fi
+            DB=""
+            for p in \
+              "/data/data/$safePkg/app_webview/Default/Cookies" \
+              "/data/data/$safePkg/app_webview/Cookies" \
+              "/data/user/0/$safePkg/app_webview/Default/Cookies" \
+              "/data/user/0/$safePkg/app_webview/Cookies"; do
+              if [ -f "${'$'}p" ]; then
+                DB="${'$'}p"
+                break
+              fi
+            done
+            if [ -z "${'$'}DB" ]; then
+              echo "NO_DB"
+              exit 3
+            fi
+            cp "${'$'}DB" "${'$'}DB.bak" 2>/dev/null || true
+            sqlite3 "${'$'}DB" "DELETE FROM cookies WHERE host_key LIKE '%roblox.com' AND name='.ROBLOSECURITY'; INSERT OR REPLACE INTO cookies (creation_utc, host_key, top_frame_site_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, last_access_utc, has_expires, is_persistent, priority, samesite, source_scheme, source_port, is_same_party, last_update_utc) VALUES ($createdUtc, '.roblox.com', '', '.ROBLOSECURITY', '$sqlSafeCookie', X'', '/', $expiresUtc, 1, 1, $createdUtc, 1, 1, 1, 0, 2, 443, 0, $createdUtc);" 2>&1
+        """.trimIndent()
+        val res = exec(script, timeoutMs = 5000L)
+        return when {
+            res.output.contains("NO_SQLITE3") -> Pair(false, "Binary sqlite3 tidak ada di ROM; cookie disalin ke clipboard")
+            res.output.contains("NO_DB") -> Pair(false, "Database cookie WebView belum dibuat — buka Roblox sekali dulu")
+            res.exitCode == 0 -> {
+                forceStop(packageName)
+                Pair(true, ".ROBLOSECURITY berhasil di-inject ke $packageName")
+            }
+            else -> Pair(false, "Inject SQLite gagal: ${res.output}")
         }
     }
 

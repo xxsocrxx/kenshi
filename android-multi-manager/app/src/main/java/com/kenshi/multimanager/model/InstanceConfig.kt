@@ -32,7 +32,10 @@ enum class InstanceState(val label: String) {
     STOPPED("Stopped"),
     QUEUED("Queued"),
     STARTING("Starting"),
+    JOINING("Joining"),
     IN_GAME("In game"),
+    TELEPORTING("Teleporting"),
+    DISCONNECTED("Disconnected"),
     REJOINING("Rejoining"),
     ERROR("Error")
 }
@@ -48,7 +51,7 @@ data class InstanceConfig(
     val autoTapEnabled: Boolean = true,
     val tapIntervalSec: Int = 180,
     val antiAfkJumpSwipe: Boolean = true,
-    val tapPoints: List<TapPoint> = listOf(TapPoint(0.5f, 0.65f)),
+    val tapPoints: List<TapPoint> = listOf(TapPoint(0.88f, 0.76f)),
     val cpuCapPercent: Int = 50,
     val ramLimitMb: Int = 2048,
     val performanceProfile: PerformanceProfile = PerformanceProfile.BALANCED,
@@ -72,5 +75,10 @@ data class GlobalSettings(
     val globalScheduledRejoinMin: Int = 0,
     val globalAutoTap: Boolean = true,
     val globalTapIntervalSec: Int = 180,
-    val globalAntiAfkSwipe: Boolean = true
+    val globalAntiAfkSwipe: Boolean = true,
+    val screenOrientationMode: Int = 2, // 0 = Auto, 1 = Portrait, 2 = Landscape
+    val targetSmallestWidthDp: Int = 540,
+    val autoApplyDisplayTweaks: Boolean = false,
+    val focusBoostEnabled: Boolean = true,
+    val forceLowGraphicsXml: Boolean = false
 )

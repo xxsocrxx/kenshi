@@ -16,11 +16,19 @@
         android:background="@drawable/bg_card_dark"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="10dp"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
+
+        <ImageView
+            android:id="@+id/ivHeaderLogo"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="10dp"
+            android:contentDescription="Kenshi Logo"
+            android:src="@drawable/ic_kenshi_logo" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -32,27 +40,45 @@
                 android:id="@+id/tvHeaderTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Sessions"
+                android:text="Kenshi • Sessions"
                 android:textColor="#F8FAFC"
-                android:textSize="18sp"
+                android:textSize="16sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvHeaderSubtitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="● 0 in game • Checking Root..."
                 android:textColor="#94A3B8"
                 android:textSize="11sp" />
         </LinearLayout>
 
         <Button
+            android:id="@+id/btnScreenRotateLock"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
+            android:backgroundTint="#0F766E"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="46dp"
+            android:paddingHorizontal="8dp"
+            android:text="📱 Horiz"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp" />
+
+        <Button
             android:id="@+id/btnStartAll"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
             android:layout_marginEnd="6dp"
             android:backgroundTint="#4F46E5"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
             android:minWidth="46dp"
             android:paddingHorizontal="10dp"
             android:text="▶ Start"
@@ -62,10 +88,12 @@
         <Button
             android:id="@+id/btnRejoinAll"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
             android:layout_marginEnd="6dp"
             android:backgroundTint="#1E293B"
-            android:minWidth="40dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="38dp"
             android:paddingHorizontal="8dp"
             android:text="↻"
             android:textColor="#E2E8F0"
@@ -74,10 +102,12 @@
         <Button
             android:id="@+id/btnStopAll"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
             android:layout_marginEnd="6dp"
             android:backgroundTint="#991B1B"
-            android:minWidth="40dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="38dp"
             android:paddingHorizontal="10dp"
             android:text="■"
             android:textColor="#FFFFFF"
@@ -86,9 +116,11 @@
         <Button
             android:id="@+id/btnExitApp"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="34dp"
             android:backgroundTint="#334155"
-            android:minWidth="40dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="38dp"
             android:paddingHorizontal="10dp"
             android:text="⏻"
             android:textColor="#F8FAFC"
@@ -574,6 +606,134 @@
                 android:textColor="#E2E8F0"
                 android:textSize="13sp" />
 
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/swFocusBoost"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Focus Boost &amp; Startup Priority (100% CPU saat booting/Focus)"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/swForceLowGraphicsXml"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Low Graphics XML Patch (untuk Roblox ori; OFF untuk APK Lite)"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginVertical="14dp"
+                android:background="#1E293B" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Orientasi Layar &amp; DPI (Smallest Width Redfinger)"
+                android:textColor="#F8FAFC"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDisplayTweaksStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Target: Lock Horizontal • Smallest Width 540dp"
+                android:textColor="#38BDF8"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnOriLandscape"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#0F766E"
+                    android:text="Horiz Lock"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnOriPortrait"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#1E293B"
+                    android:text="Vert Lock"
+                    android:textColor="#E2E8F0"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnOriAuto"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#1E293B"
+                    android:text="Auto"
+                    android:textColor="#E2E8F0"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnDpi540"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#4F46E5"
+                    android:text="DPI 540 (Lega)"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnDpi560"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#1E293B"
+                    android:text="DPI 560"
+                    android:textColor="#E2E8F0"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnDpi360"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#334155"
+                    android:text="Reset 360"
+                    android:textColor="#E2E8F0"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/swAutoApplyDisplayTweaks"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Terapkan Lock Horizontal &amp; DPI otomatis saat aplikasi dibuka"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp" />
+
             <Button
                 android:id="@+id/btnSaveGlobalSettings"
                 android:layout_width="match_parent"
@@ -702,13 +862,28 @@
             android:orientation="vertical"
             android:padding="14dp">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Persiapan Sistem (Gateway)"
-                android:textColor="#F8FAFC"
-                android:textSize="20sp"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="10dp"
+                    android:contentDescription="Kenshi Logo"
+                    android:src="@drawable/ic_kenshi_logo" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Persiapan Kenshi (Gateway)"
+                    android:textColor="#F8FAFC"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <TextView
                 android:layout_width="match_parent"

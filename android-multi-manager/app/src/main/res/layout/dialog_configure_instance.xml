@@ -192,5 +192,69 @@
             android:layout_marginTop="6dp"
             android:text="Include micro-swipe jitter (resets 20m idle timer)" />
 
+        <TextView
+            android:id="@+id/tvTapPointsSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Tap points: 1 titik (88%, 76%)"
+            android:textColor="#38BDF8"
+            android:textSize="11sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnCopyTapToAll"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#0F766E"
+                android:text="Copy Tap ke Semua"
+                android:textColor="#FFFFFF"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnResetTapPoints"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:backgroundTint="#334155"
+                android:text="Reset Default"
+                android:textColor="#E2E8F0"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="🍪 Quick Login Cookie (.ROBLOSECURITY)"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/etCookieInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="Tempel cookie _|WARNING:-DO-NOT-SHARE... atau user:pass:cookie"
+            android:inputType="textNoSuggestions"
+            android:maxLines="2"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnInjectCookie"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="4dp"
+            android:backgroundTint="#4F46E5"
+            android:text="🍪 Inject Cookie ke Package Ini"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp" />
+
     </LinearLayout>
 </ScrollView>

@@ -562,16 +562,45 @@ object RootDisplayDaemon {
                 MotionEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
             }.getOrNull()
 
+            fun buildFingerEvent(downMs: Long, eventMs: Long, motAction: Int, px: Float, py: Float): MotionEvent {
+                val props = arrayOf(
+                    MotionEvent.PointerProperties().apply {
+                        id = 0
+                        toolType = MotionEvent.TOOL_TYPE_FINGER
+                    }
+                )
+                val coords = arrayOf(
+                    MotionEvent.PointerCoords().apply {
+                        this.x = px
+                        this.y = py
+                        pressure = 1.0f
+                        size = 0.08f
+                    }
+                )
+                return MotionEvent.obtain(
+                    downMs,
+                    eventMs,
+                    motAction,
+                    1,
+                    props,
+                    coords,
+                    0,
+                    0,
+                    1.0f,
+                    1.0f,
+                    0,
+                    0,
+                    InputDevice.SOURCE_TOUCHSCREEN,
+                    0
+                ).apply {
+                    if (displayId > 0) setDisplayId?.invoke(this, displayId)
+                }
+            }
+
             if (action == "tap") {
                 val t0 = SystemClock.uptimeMillis()
-                val down = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, x, y, 0).apply {
-                    source = InputDevice.SOURCE_TOUCHSCREEN
-                    if (displayId > 0) setDisplayId?.invoke(this, displayId)
-                }
-                val up = MotionEvent.obtain(t0, t0 + 45L, MotionEvent.ACTION_UP, x, y, 0).apply {
-                    source = InputDevice.SOURCE_TOUCHSCREEN
-                    if (displayId > 0) setDisplayId?.invoke(this, displayId)
-                }
+                val down = buildFingerEvent(t0, t0, MotionEvent.ACTION_DOWN, x, y)
+                val up = buildFingerEvent(t0, t0 + 45L, MotionEvent.ACTION_UP, x, y)
                 injectMethod.invoke(im, down, 0)
                 Thread.sleep(45L)
                 injectMethod.invoke(im, up, 0)
@@ -588,10 +617,7 @@ object RootDisplayDaemon {
             }
             val now = SystemClock.uptimeMillis()
             val safeDown = if (action == "down") now else downTime.coerceAtMost(now)
-            val ev = MotionEvent.obtain(safeDown, now, motionAction, x, y, 0).apply {
-                source = InputDevice.SOURCE_TOUCHSCREEN
-                if (displayId > 0) setDisplayId?.invoke(this, displayId)
-            }
+            val ev = buildFingerEvent(safeDown, now, motionAction, x, y)
             injectMethod.invoke(im, ev, 0)
             ev.recycle()
             true

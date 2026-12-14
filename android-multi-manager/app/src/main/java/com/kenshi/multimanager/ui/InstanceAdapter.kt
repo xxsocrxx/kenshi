@@ -8,6 +8,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
 import com.kenshi.multimanager.databinding.ItemInstanceBinding
 import com.kenshi.multimanager.databinding.ItemInstanceListBinding
@@ -15,6 +16,7 @@ import com.kenshi.multimanager.model.InstanceConfig
 import com.kenshi.multimanager.model.InstanceState
 import com.kenshi.multimanager.model.LiveViewMode
 import com.kenshi.multimanager.model.PerformanceProfile
+import com.kenshi.multimanager.model.TapPoint
 import com.kenshi.multimanager.service.InstanceRuntime
 import com.kenshi.multimanager.service.SessionRuntimeState
 import com.kenshi.multimanager.util.RobloxLinkParser
@@ -31,8 +33,22 @@ class InstanceAdapter(
     private val onRotateInstance: (InstanceConfig) -> Unit,
     private val onOpenZoom: (InstanceConfig) -> Unit,
     private val onFocusInstance: (InstanceConfig) -> Unit,
+    private val onTestTap: (InstanceConfig) -> Unit,
+    private val onTapRecorded: (InstanceConfig, TapPoint) -> Unit,
     private val onInteractiveTouch: (InstanceConfig, InstanceRuntime, String, Float, Float, Long) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+    private var focusPreviewMaxHeightPx: Int = 0
+    private var recordingInstanceId: String? = null
+
+    fun setFocusPreviewMaxHeight(maxPx: Int) {
+        if (focusPreviewMaxHeightPx != maxPx) {
+            focusPreviewMaxHeightPx = maxPx
+            if (viewMode == LiveViewMode.FOCUS && items.isNotEmpty()) {
+                notifyDataSetChanged()
+            }
+        }
+    }
 
     inner class CardViewHolder(val binding: ItemInstanceBinding) : RecyclerView.ViewHolder(binding.root)
     inner class ListViewHolder(val binding: ItemInstanceListBinding) : RecyclerView.ViewHolder(binding.root)
@@ -89,9 +105,10 @@ class InstanceAdapter(
         with(holder.binding) {
             val density = framePreviewContainer.resources.displayMetrics.density
             if (viewMode == LiveViewMode.FOCUS) {
-                framePreviewContainer.setMaxHeightPx((290 * density).toInt())
+                val targetMaxH = if (focusPreviewMaxHeightPx > 0) focusPreviewMaxHeightPx else (260 * density).toInt()
+                framePreviewContainer.setMaxHeightPx(targetMaxH)
                 layoutGridDetails.visibility = View.VISIBLE
-                rowFocusControls.visibility = View.VISIBLE
+                scrollFocusControls.visibility = View.VISIBLE
                 holder.itemView.setOnClickListener(null)
 
                 btnFocusStartStop.text = if (item.isRunning) "Stop" else "Start"
@@ -107,11 +124,35 @@ class InstanceAdapter(
                 btnFocusToggleTap.setOnClickListener {
                     onToggleAutoTapLive(item, !item.autoTapEnabled)
                 }
+
+                val isRec = recordingInstanceId == item.id
+                btnFocusRecTap.text = if (isRec) "Tap Layar!" else "🎯 Rec Tap"
+                btnFocusRecTap.backgroundTintList = ColorStateList.valueOf(
+                    Color.parseColor(if (isRec) "#F59E0B" else "#0F766E")
+                )
+                btnFocusRecTap.setOnClickListener {
+                    val nowRec = recordingInstanceId != item.id
+                    recordingInstanceId = if (nowRec) item.id else null
+                    SessionRuntimeState.isRecordingTap = nowRec
+                    btnFocusRecTap.text = if (nowRec) "Tap Layar!" else "🎯 Rec Tap"
+                    btnFocusRecTap.backgroundTintList = ColorStateList.valueOf(
+                        Color.parseColor(if (nowRec) "#F59E0B" else "#0F766E")
+                    )
+                    if (nowRec) {
+                        Toast.makeText(
+                            it.context,
+                            "Sentuh layar preview untuk set titik Anti-AFK",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
+                btnFocusTestTap.setOnClickListener { onTestTap(item) }
                 btnFocusRotate.setOnClickListener { onRotateInstance(item) }
                 btnFocusZoom.setOnClickListener { onOpenZoom(item) }
             } else {
                 framePreviewContainer.setMaxHeightPx(0)
-                rowFocusControls.visibility = View.GONE
+                scrollFocusControls.visibility = View.GONE
                 layoutGridDetails.visibility = if (viewMode == LiveViewMode.WALL) View.GONE else View.VISIBLE
                 holder.itemView.setOnClickListener { onFocusInstance(item) }
             }
@@ -119,11 +160,13 @@ class InstanceAdapter(
             bindCardMetricsOnly(holder, item, rt)
             bindCardPreviewOnly(holder, item, rt)
 
-            tvAutoTappingBadge.visibility =
-                if (item.isRunning && item.autoTapEnabled) View.VISIBLE else View.GONE
-
             tvFocusTouchHint.visibility =
                 if (viewMode == LiveViewMode.FOCUS && item.isRunning && rt.displayId > 0) View.VISIBLE else View.GONE
+            if (recordingInstanceId == item.id) {
+                tvFocusTouchHint.text = "Mode Rekam: Sentuh titik AFK"
+            } else {
+                tvFocusTouchHint.text = "Touch & drag directly"
+            }
 
             if (viewMode == LiveViewMode.FOCUS && item.isRunning) {
                 ivLivePreview.setOnTouchListener(object : View.OnTouchListener {
@@ -132,9 +175,22 @@ class InstanceAdapter(
 
                     override fun onTouch(v: View, event: MotionEvent): Boolean {
                         if (v.width <= 0 || v.height <= 0) return false
-                        SessionRuntimeState.markUserTouched(item.id)
                         val rx = (event.x / v.width.toFloat()).coerceIn(0.005f, 0.995f)
                         val ry = (event.y / v.height.toFloat()).coerceIn(0.005f, 0.995f)
+
+                        if (recordingInstanceId == item.id) {
+                            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                                recordingInstanceId = null
+                                SessionRuntimeState.isRecordingTap = false
+                                btnFocusRecTap.text = "🎯 Rec Tap"
+                                btnFocusRecTap.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0F766E"))
+                                tvFocusTouchHint.text = "Touch & drag directly"
+                                onTapRecorded(item, TapPoint(rx, ry))
+                            }
+                            return true
+                        }
+
+                        SessionRuntimeState.markUserTouched(item.id)
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
                                 v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -194,6 +250,16 @@ class InstanceAdapter(
         val effectiveState = if (!item.isRunning) InstanceState.STOPPED else rt.state
 
         with(holder.binding) {
+            tvAutoTappingBadge.visibility =
+                if (item.isRunning && item.autoTapEnabled) View.VISIBLE else View.GONE
+            if (item.isRunning && item.autoTapEnabled) {
+                tvAutoTappingBadge.text = if (rt.nextTapInSec > 0) {
+                    "● TAPPING (#${rt.tapCount} • ${rt.nextTapInSec}s)"
+                } else {
+                    "● TAPPING (#${rt.tapCount})"
+                }
+            }
+
             tvAccountTitle.text = if (viewMode == LiveViewMode.WALL && username.isNotBlank()) {
                 "@$username"
             } else {
@@ -285,8 +351,9 @@ class InstanceAdapter(
 
     private fun stateColor(state: InstanceState): Int = when (state) {
         InstanceState.IN_GAME -> Color.parseColor("#34D399")
-        InstanceState.STARTING, InstanceState.REJOINING, InstanceState.QUEUED -> Color.parseColor("#38BDF8")
-        InstanceState.ERROR -> Color.parseColor("#F87171")
+        InstanceState.STARTING, InstanceState.JOINING, InstanceState.REJOINING,
+        InstanceState.TELEPORTING, InstanceState.QUEUED -> Color.parseColor("#38BDF8")
+        InstanceState.DISCONNECTED, InstanceState.ERROR -> Color.parseColor("#F87171")
         InstanceState.STOPPED -> Color.parseColor("#94A3B8")
     }
 

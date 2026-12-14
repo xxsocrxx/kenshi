@@ -1,0 +1,142 @@
+package com.kenshi.multimanager.root
+
+import java.util.concurrent.ConcurrentHashMap
+
+enum class LogEventType {
+    NONE,
+    JOINED_GAME,
+    TELEPORTING,
+    DISCONNECTED
+}
+
+data class LogPollResult(
+    val event: LogEventType,
+    val reason: String = ""
+)
+
+/**
+ * Read-only Roblox log tailer for clone/Lite packages.
+ * Never modifies game APKs or injects into Roblox memory.
+ * Ignores user/game script prints (`FLog::Output`) to avoid false disconnect triggers.
+ */
+object RobloxLogWatcher {
+
+    private val lastPidMap = ConcurrentHashMap<String, Int>()
+    private val lastLineMap = ConcurrentHashMap<String, String>()
+
+    fun clearPackage(packageName: String) {
+        if (packageName.isBlank()) return
+        lastPidMap.remove(packageName)
+        lastLineMap.remove(packageName)
+    }
+
+    fun pollLogEvent(packageName: String, pid: Int): LogPollResult {
+        val safePkg = packageName.replace(Regex("[^A-Za-z0-9._]"), "")
+        if (safePkg.isBlank() || pid <= 0) return LogPollResult(LogEventType.NONE)
+
+        val prevPid = lastPidMap[safePkg]
+        if (prevPid != null && prevPid != pid) {
+            lastLineMap.remove(safePkg)
+        }
+        lastPidMap[safePkg] = pid
+
+        val cmd = """
+            LATEST=""
+            for d in "/data/data/$safePkg/files/appData/logs" "/data/user/0/$safePkg/files/appData/logs"; do
+              if [ -d "${'$'}d" ]; then
+                F=${'$'}(ls -t "${'$'}d"/*.log 2>/dev/null | head -n 1)
+                if [ -n "${'$'}F" ]; then
+                  LATEST="${'$'}F"
+                  break
+                fi
+              fi
+            done
+            if [ -n "${'$'}LATEST" ]; then
+              tail -n 35 "${'$'}LATEST" 2>/dev/null
+            else
+              logcat -d -t 40 --pid=$pid 2>/dev/null
+            fi
+        """.trimIndent()
+
+        val res = RootShell.exec(cmd, timeoutMs = 2500L)
+        if (res.output.isBlank()) return LogPollResult(LogEventType.NONE)
+
+        val lines = res.output.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+
+        for (i in lines.indices.reversed()) {
+            val line = lines[i]
+            val lower = line.lowercase()
+            // Ignore in-game script print statements
+            if (lower.contains("flog::output")) continue
+
+            val matched: LogPollResult? = when {
+                isDisconnectLine(lower) -> LogPollResult(LogEventType.DISCONNECTED, extractDisconnectReason(lower))
+                isTeleportLine(lower) -> LogPollResult(LogEventType.TELEPORTING, "Teleporting")
+                isJoinedLine(lower) -> LogPollResult(LogEventType.JOINED_GAME, "Joined game")
+                else -> null
+            }
+
+            if (matched != null) {
+                val lastSeen = lastLineMap[safePkg]
+                if (lastSeen == line) {
+                    return LogPollResult(LogEventType.NONE)
+                }
+                lastLineMap[safePkg] = line
+                return matched
+            }
+        }
+        return LogPollResult(LogEventType.NONE)
+    }
+
+    private fun isDisconnectLine(lower: String): Boolean {
+        return lower.contains("connection lost") ||
+            lower.contains("disconnected from server") ||
+            lower.contains("same account launched") ||
+            lower.contains("you were kicked") ||
+            lower.contains("id=17") ||
+            lower.contains("errorcode: 277") ||
+            lower.contains("errorcode: 278") ||
+            lower.contains("errorcode: 279") ||
+            lower.contains("errorcode: 267") ||
+            lower.contains("errorcode: 256") ||
+            lower.contains("reason: 277") ||
+            lower.contains("reason: 278") ||
+            lower.contains("error code: 277") ||
+            lower.contains("error code: 278") ||
+            lower.contains("error code: 279") ||
+            lower.contains("error code: 267") ||
+            (lower.contains("signalr") && lower.contains("disconnected"))
+    }
+
+    private fun isTeleportLine(lower: String): Boolean {
+        return lower.contains("teleport initiated") ||
+            lower.contains("preparing to teleport") ||
+            lower.contains("teleportservice")
+    }
+
+    private fun isJoinedLine(lower: String): Boolean {
+        return lower.contains("report game_join") ||
+            lower.contains("connection accepted") ||
+            lower.contains("networkclient:connect") ||
+            lower.contains("joined game") ||
+            lower.contains("gamejoinloadtime") ||
+            lower.contains("time to enter game") ||
+            lower.contains("localplayer added") ||
+            lower.contains("notifyserverhasinitialized")
+    }
+
+    private fun extractDisconnectReason(lower: String): String {
+        return when {
+            lower.contains("278") -> "Idle Kick (278)"
+            lower.contains("277") || lower.contains("connection lost") -> "Lost Conn (277)"
+            lower.contains("279") -> "Failed Join (279)"
+            lower.contains("267") || lower.contains("kicked") -> "Kicked (267)"
+            lower.contains("256") -> "Shutdown (256)"
+            lower.contains("same account") -> "Same Account"
+            else -> "Disconnected"
+        }
+    }
+}
