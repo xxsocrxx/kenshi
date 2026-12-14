@@ -11,9 +11,15 @@ data class InstanceRuntime(
     val pid: Int = -1,
     val displayId: Int = -1,
     val cpuPercent: Int = 0,
+    val ramUsedMb: Int = 0,
+    val frameWidth: Int = 640,
+    val frameHeight: Int = 360,
+    val isPortrait: Boolean = false,
+    val detectedUsername: String = "",
     val state: InstanceState = InstanceState.STOPPED,
     val isAutoTapping: Boolean = false,
     val lastTapEpochMs: Long = 0L,
+    val lastUserTouchEpochMs: Long = 0L,
     val lastLaunchEpochMs: Long = 0L,
     val lastRejoinEpochMs: Long = 0L,
     val startedAtEpochMs: Long = 0L,
@@ -43,6 +49,11 @@ object SessionRuntimeState {
 
     fun removeListener(listener: () -> Unit) {
         listeners.remove(listener)
+    }
+
+    fun markUserTouched(instanceId: String) {
+        val cur = runtimeById[instanceId] ?: return
+        runtimeById[instanceId] = cur.copy(lastUserTouchEpochMs = System.currentTimeMillis())
     }
 
     fun notifyChanged() {

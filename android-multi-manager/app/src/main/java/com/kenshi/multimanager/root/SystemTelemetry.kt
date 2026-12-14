@@ -21,6 +21,9 @@ object SystemTelemetry {
 
     private val prevProcSamples = ConcurrentHashMap<Int, ProcCpuSample>()
     private val appliedNiceForPid = ConcurrentHashMap<Int, Int>()
+    private val appliedMemCgForPid = ConcurrentHashMap<Int, Int>()
+    private val lastReclaimEpochForPid = ConcurrentHashMap<Int, Long>()
+    private val hardOomStrikeCount = ConcurrentHashMap<Int, Int>()
 
     fun readSystemSnapshot(): TelemetrySnapshot {
         val (usedGb, totalGb, ramPct) = readMemInfo()
@@ -40,19 +43,41 @@ object SystemTelemetry {
         val prev = prevProcSamples.put(pid, ProcCpuSample(procTicks, sysTotal)) ?: return 0
         val deltaSys = (sysTotal - prev.sysTotalTicks).coerceAtLeast(1L)
         val deltaProc = (procTicks - prev.procTicks).coerceAtLeast(0L)
-        // deltaSys from /proc/stat already sums across all cores, so do not multiply by core count
         val rawPct = (deltaProc * 100.0) / deltaSys.toDouble()
         val rounded = rawPct.toInt().coerceIn(0, 100)
         return if (deltaProc > 0L && rounded == 0) 1 else rounded
     }
 
+    fun readProcessRamMb(pid: Int): Int {
+        if (pid <= 0) return 0
+        val text = runCatching { File("/proc/$pid/status").readText() }.getOrNull()
+            ?: RootShell.exec("grep -E '^(VmRSS|RssAnon|RssFile):' /proc/$pid/status 2>/dev/null || true", timeoutMs = 2000L).output
+        if (text.isBlank()) return 0
+        for (line in text.lineSequence()) {
+            if (line.startsWith("VmRSS:")) {
+                val kb = extractKb(line)
+                if (kb > 0L) return (kb / 1024L).toInt()
+            }
+        }
+        return 0
+    }
+
+    /**
+     * Applies both CPU throttling (renice + 80ms daemon duty-cycle) and RAM limiting
+     * (cgroup soft limit if supported + trim-memory + kernel /proc/<pid>/reclaim).
+     * Returns true if hard RAM ceiling (>115% of ramLimitMb) persisted 3 ticks and clean rejoin is advised.
+     */
     fun applyPerformanceControls(
         pid: Int,
+        packageName: String,
         profile: PerformanceProfile,
-        cpuCapPercent: Int
-    ) {
-        if (pid <= 0) return
-        val effectiveCap = if (profile == PerformanceProfile.OFF) 100 else cpuCapPercent.coerceIn(10, 100)
+        cpuCapPercent: Int,
+        ramLimitMb: Int,
+        measuredRamMb: Int
+    ): Boolean {
+        if (pid <= 0) return false
+        val effectiveCpuCap = if (profile == PerformanceProfile.OFF) 100 else cpuCapPercent.coerceIn(10, 100)
+        val effectiveRamMb = if (profile == PerformanceProfile.OFF) 0 else ramLimitMb.coerceAtLeast(0)
 
         if (appliedNiceForPid[pid] != profile.niceLevel) {
             appliedNiceForPid[pid] = profile.niceLevel
@@ -60,13 +85,65 @@ object SystemTelemetry {
             RootShell.exec("echo -300 > /proc/$pid/oom_score_adj 2>/dev/null || true", timeoutMs = 2000L)
         }
 
-        // Delegate real 80ms high-frequency SIGSTOP/SIGCONT duty-cycle throttling to UID-1000 daemon
-        DaemonClient.setPidCpuCap(pid, effectiveCap)
+        DaemonClient.setPidCpuCap(pid, effectiveCpuCap)
+
+        if (effectiveRamMb in 512..8192) {
+            if (appliedMemCgForPid[pid] != effectiveRamMb) {
+                appliedMemCgForPid[pid] = effectiveRamMb
+                val bytes = effectiveRamMb.toLong() * 1024L * 1024L
+                RootShell.exec(
+                    """
+                    for d in /dev/memcg /sys/fs/cgroup/memory; do
+                      if [ -d "${'$'}d" ]; then
+                        mkdir -p "${'$'}d/kenshi_$pid" 2>/dev/null || true
+                        echo $bytes > "${'$'}d/kenshi_$pid/memory.soft_limit_in_bytes" 2>/dev/null || true
+                        echo $bytes > "${'$'}d/kenshi_$pid/memory.high" 2>/dev/null || true
+                        echo $pid > "${'$'}d/kenshi_$pid/cgroup.procs" 2>/dev/null || true
+                      fi
+                    done
+                    """.trimIndent(),
+                    timeoutMs = 2500L
+                )
+            }
+
+            if (measuredRamMb > 0) {
+                val now = System.currentTimeMillis()
+                val softThreshold = (effectiveRamMb * 88) / 100
+                if (measuredRamMb >= softThreshold) {
+                    val lastReclaim = lastReclaimEpochForPid[pid] ?: 0L
+                    if (now - lastReclaim >= 20_000L) {
+                        lastReclaimEpochForPid[pid] = now
+                        val safePkg = packageName.replace(Regex("[^A-Za-z0-9._]"), "")
+                        RootShell.exec(
+                            "am send-trim-memory --user 0 $safePkg RUNNING_CRITICAL >/dev/null 2>&1 || true; " +
+                                "echo all > /proc/$pid/reclaim 2>/dev/null || true",
+                            timeoutMs = 2500L
+                        )
+                    }
+                }
+
+                val hardThreshold = (effectiveRamMb * 115) / 100
+                if (measuredRamMb >= hardThreshold) {
+                    val strikes = (hardOomStrikeCount[pid] ?: 0) + 1
+                    hardOomStrikeCount[pid] = strikes
+                    if (strikes >= 3) {
+                        hardOomStrikeCount[pid] = 0
+                        return true
+                    }
+                } else {
+                    hardOomStrikeCount[pid] = 0
+                }
+            }
+        }
+        return false
     }
 
     fun ensureResumed(pid: Int) {
         if (pid <= 0) return
         appliedNiceForPid.remove(pid)
+        appliedMemCgForPid.remove(pid)
+        lastReclaimEpochForPid.remove(pid)
+        hardOomStrikeCount.remove(pid)
         DaemonClient.setPidCpuCap(pid, 100)
         RootShell.exec("kill -CONT $pid 2>/dev/null || true", timeoutMs = 2000L)
     }

@@ -38,7 +38,6 @@ object DaemonClient {
             val baseCmd = "CLASSPATH='$apkPath' app_process /system/bin --nice-name=kenshi_daemon " +
                 "com.kenshi.multimanager.root.RootDisplayDaemon $PORT $token >/dev/null 2>&1 &"
 
-            // RootDisplayDaemon self-switches to UID 1000 via Os.setuid(1000); also try su 1000 sh -c first
             RootShell.exec("su 1000 sh -c \"$baseCmd\" 2>/dev/null || $baseCmd", timeoutMs = 4000L)
             for (i in 0 until 12) {
                 Thread.sleep(180L)
@@ -86,6 +85,11 @@ object DaemonClient {
         }.getOrDefault(-1)
     }
 
+    fun resizeVirtualDisplay(instanceId: String, width: Int, height: Int, dpi: Int): Boolean {
+        val resp = getText("/resize?id=${enc(instanceId)}&w=$width&h=$height&dpi=$dpi") ?: return false
+        return runCatching { JSONObject(resp).optBoolean("ok", false) }.getOrDefault(false)
+    }
+
     fun launchPackageOnDisplay(
         context: Context,
         packageName: String,
@@ -122,8 +126,8 @@ object DaemonClient {
     }
 
     fun shutdownDaemon() {
-        runCatching { getText("/shutdown", readTimeoutMs = 800) }
-        RootShell.exec("pkill -f kenshi_daemon >/dev/null 2>&1 || true", timeoutMs = 2000L)
+        runCatching { getText("/shutdown", readTimeoutMs = 600) }
+        RootShell.exec("pkill -9 -f kenshi_daemon >/dev/null 2>&1 || true", timeoutMs = 2000L)
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")

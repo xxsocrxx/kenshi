@@ -16,6 +16,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.kenshi.multimanager.MainActivity
 import com.kenshi.multimanager.data.InstanceRepository
+import com.kenshi.multimanager.model.InstanceConfig
 import com.kenshi.multimanager.model.InstanceState
 import com.kenshi.multimanager.root.DaemonClient
 import com.kenshi.multimanager.root.RootShell
@@ -23,6 +24,8 @@ import com.kenshi.multimanager.root.SystemTelemetry
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.random.Random
 
 class InstanceMonitorService : Service() {
@@ -36,10 +39,15 @@ class InstanceMonitorService : Service() {
     private var monitorFuture: ScheduledFuture<*>? = null
 
     @Volatile
+    private var staggerThread: Thread? = null
+
+    @Volatile
     private var cancelStaggerFlag = false
 
     @Volatile
     private var shuttingDown = false
+
+    private var tickSeq = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -69,9 +77,12 @@ class InstanceMonitorService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification(activeCount, list.size))
 
         when (intent?.action) {
-            ACTION_START_ALL -> actionExecutor.execute { handleStartAll() }
-            ACTION_STOP_ALL -> actionExecutor.execute { handleStopAll() }
-            ACTION_REJOIN_ALL -> actionExecutor.execute { handleRejoinAll() }
+            ACTION_START_ALL -> launchStaggerWorker { handleStartAll() }
+            ACTION_REJOIN_ALL -> launchStaggerWorker { handleRejoinAll() }
+            ACTION_STOP_ALL -> {
+                cancelStaggerWorker()
+                actionExecutor.execute { handleStopAll() }
+            }
             ACTION_START_ONE -> {
                 val id = intent.getStringExtra(EXTRA_INSTANCE_ID).orEmpty()
                 if (id.isNotBlank()) actionExecutor.execute { handleStartOne(id, isRejoin = false) }
@@ -88,9 +99,9 @@ class InstanceMonitorService : Service() {
                 val id = intent.getStringExtra(EXTRA_INSTANCE_ID).orEmpty()
                 if (id.isNotBlank()) actionExecutor.execute { handleJumpMain(id) }
             }
-            ACTION_SHUTDOWN_APP -> {
-                val stopInstances = intent.getBooleanExtra(EXTRA_STOP_INSTANCES, true)
-                actionExecutor.execute { handleFullShutdown(stopInstances) }
+            ACTION_ROTATE_ONE -> {
+                val id = intent.getStringExtra(EXTRA_INSTANCE_ID).orEmpty()
+                if (id.isNotBlank()) actionExecutor.execute { handleRotateOne(id) }
             }
         }
 
@@ -101,13 +112,24 @@ class InstanceMonitorService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         val anyRunning = runCatching { repository.loadInstances().any { it.isRunning } }.getOrDefault(false)
         if (!anyRunning) {
-            actionExecutor.execute { handleFullShutdown(stopInstances = false) }
+            shuttingDown = true
+            cancelStaggerWorker()
+            actionExecutor.execute {
+                runCatching { DaemonClient.shutdownDaemon() }
+                runCatching { RootShell.shutdown() }
+                mainHandler.post {
+                    releaseWakeLock()
+                    stopForeground(true)
+                    stopSelf()
+                }
+            }
         }
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         shuttingDown = true
+        cancelStaggerWorker()
         monitorFuture?.cancel(true)
         worker.shutdownNow()
         actionExecutor.shutdownNow()
@@ -116,6 +138,19 @@ class InstanceMonitorService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun launchStaggerWorker(block: () -> Unit) {
+        cancelStaggerWorker()
+        cancelStaggerFlag = false
+        staggerThread = Thread({
+            runCatching { block() }
+        }, "KenshiStaggerWorker").apply { start() }
+    }
+
+    private fun cancelStaggerWorker() {
+        cancelStaggerFlag = true
+        staggerThread?.interrupt()
+    }
 
     private fun ensureMonitorLoopRunning() {
         if (monitorFuture != null && !monitorFuture!!.isCancelled) return
@@ -126,7 +161,16 @@ class InstanceMonitorService : Service() {
         }, 1000L, 2000L, TimeUnit.MILLISECONDS)
     }
 
+    private fun computeDimensions(inst: InstanceConfig, portrait: Boolean): Triple<Int, Int, Int> {
+        val longSide = max(inst.performanceProfile.virtualWidth, inst.performanceProfile.virtualHeight)
+        val shortSide = min(inst.performanceProfile.virtualWidth, inst.performanceProfile.virtualHeight)
+        val w = if (portrait) shortSide else longSide
+        val h = if (portrait) longSide else shortSide
+        return Triple(w, h, inst.performanceProfile.virtualDpi)
+    }
+
     private fun tickMonitor() {
+        tickSeq += 1
         val list = repository.loadInstances()
         val settings = repository.loadGlobalSettings()
         val now = System.currentTimeMillis()
@@ -145,12 +189,9 @@ class InstanceMonitorService : Service() {
             SessionRuntimeState.daemonConnected = DaemonClient.ensureRunning(this)
         }
 
-        var repoDirty = false
-        val updatedConfigs = list.toMutableList()
         var inGameCount = 0
 
-        for (idx in updatedConfigs.indices) {
-            val inst = updatedConfigs[idx]
+        for (inst in list) {
             val prevRt = SessionRuntimeState.runtimeById[inst.id] ?: InstanceRuntime(inst.id)
 
             if (!inst.isRunning) {
@@ -158,6 +199,7 @@ class InstanceMonitorService : Service() {
                     SessionRuntimeState.runtimeById[inst.id] = prevRt.copy(
                         pid = -1,
                         cpuPercent = 0,
+                        ramUsedMb = 0,
                         state = InstanceState.STOPPED,
                         isAutoTapping = false,
                         statusNote = "Stopped"
@@ -174,21 +216,75 @@ class InstanceMonitorService : Service() {
             if (pid > 0) {
                 inGameCount += 1
                 val procCpu = SystemTelemetry.readProcessCpuPercent(pid)
-                SystemTelemetry.applyPerformanceControls(
+                val procRamMb = SystemTelemetry.readProcessRamMb(pid)
+                val hardOomTriggered = SystemTelemetry.applyPerformanceControls(
                     pid = pid,
+                    packageName = inst.packageName,
                     profile = inst.performanceProfile,
-                    cpuCapPercent = inst.cpuCapPercent
+                    cpuCapPercent = inst.cpuCapPercent,
+                    ramLimitMb = inst.ramLimitMb,
+                    measuredRamMb = procRamMb
                 )
 
+                if (hardOomTriggered && inst.autoRejoin && (now - prevRt.lastRejoinEpochMs) > 25_000L) {
+                    handleStartOne(inst.id, isRejoin = true)
+                    continue
+                }
+
+                // Detect Roblox username once when running if missing
+                var detectedUser = prevRt.detectedUsername.ifBlank { inst.robloxUsername }
+                if (detectedUser.isBlank() && (tickSeq % 3 == 1)) {
+                    val foundUser = RootShell.detectRobloxUsername(inst.packageName)
+                    if (!foundUser.isNullOrBlank()) {
+                        detectedUser = foundUser
+                        repository.updateInstance(inst.id) { cur -> cur.copy(robloxUsername = foundUser) }
+                    }
+                }
+
                 var displayId = prevRt.displayId.takeIf { it > 0 } ?: inst.virtualDisplayId
+                var curW = prevRt.frameWidth
+                var curH = prevRt.frameHeight
+                var curPortrait = prevRt.isPortrait
+
                 if (displayId <= 0 && SessionRuntimeState.daemonConnected) {
-                    displayId = DaemonClient.ensureVirtualDisplay(
-                        context = this,
-                        instanceId = inst.id,
-                        width = inst.performanceProfile.virtualWidth,
-                        height = inst.performanceProfile.virtualHeight,
-                        dpi = inst.performanceProfile.virtualDpi
-                    )
+                    val targetPortrait = when (inst.orientationMode) {
+                        1 -> true
+                        2 -> false
+                        else -> (now - prevRt.lastLaunchEpochMs) < 12_000L
+                    }
+                    val (dw, dh, ddpi) = computeDimensions(inst, targetPortrait)
+                    displayId = DaemonClient.ensureVirtualDisplay(this, inst.id, dw, dh, ddpi)
+                    if (displayId > 0) {
+                        curW = dw
+                        curH = dh
+                        curPortrait = targetPortrait
+                        repository.updateInstance(inst.id) { cur -> cur.copy(virtualDisplayId = displayId) }
+                    }
+                } else if (displayId > 0 && SessionRuntimeState.daemonConnected) {
+                    val desiredPortrait = when (inst.orientationMode) {
+                        1 -> true
+                        2 -> false
+                        else -> {
+                            val detectedOri = if (tickSeq % 2 == 0) {
+                                RootShell.detectPackageOrientation(inst.packageName)
+                            } else {
+                                0
+                            }
+                            when (detectedOri) {
+                                1 -> true
+                                2 -> false
+                                else -> curPortrait
+                            }
+                        }
+                    }
+                    if (desiredPortrait != curPortrait) {
+                        val (rw, rh, rdpi) = computeDimensions(inst, desiredPortrait)
+                        if (DaemonClient.resizeVirtualDisplay(inst.id, rw, rh, rdpi)) {
+                            curW = rw
+                            curH = rh
+                            curPortrait = desiredPortrait
+                        }
+                    }
                 }
 
                 // Scheduled memory-refresh rejoin check
@@ -202,30 +298,30 @@ class InstanceMonitorService : Service() {
                     }
                 }
 
-                // Anti-20-min AFK auto-tapper check
+                // Re-read fresh autoTapEnabled from repository right before tapping so live OFF works immediately
+                val freshConfig = repository.loadInstances().find { it.id == inst.id } ?: inst
                 var nextLastTap = prevRt.lastTapEpochMs
                 var nextTapIndex = prevRt.tapCycleIndex
-                if (inst.autoTapEnabled) {
-                    val intervalMs = inst.tapIntervalSec.coerceIn(1, 900) * 1000L
+                val userTouchCooldown = (now - prevRt.lastUserTouchEpochMs) < 8000L
+
+                if (freshConfig.autoTapEnabled && !userTouchCooldown) {
+                    val intervalMs = freshConfig.tapIntervalSec.coerceIn(1, 900) * 1000L
                     val effectiveLastTap = if (prevRt.lastTapEpochMs == 0L) prevRt.lastLaunchEpochMs else prevRt.lastTapEpochMs
                     if (now - effectiveLastTap >= intervalMs) {
-                        val points = inst.tapPoints
+                        val points = freshConfig.tapPoints
                         if (points.isNotEmpty()) {
                             val tp = points[nextTapIndex % points.size]
                             nextTapIndex += 1
-                            val targetW = inst.performanceProfile.virtualWidth
-                            val targetH = inst.performanceProfile.virtualHeight
                             val jitterX = Random.nextInt(-5, 6)
                             val jitterY = Random.nextInt(-5, 6)
-                            val tapX = (tp.xRatio * targetW).toInt() + jitterX
-                            val tapY = (tp.yRatio * targetH).toInt() + jitterY
-                            RootShell.sendAntiAfkInput(displayId, tapX, tapY, inst.antiAfkJumpSwipe)
+                            val tapX = (tp.xRatio * curW).toInt() + jitterX
+                            val tapY = (tp.yRatio * curH).toInt() + jitterY
+                            RootShell.sendAntiAfkInput(displayId, tapX, tapY, freshConfig.antiAfkJumpSwipe)
                             nextLastTap = now
                         }
                     }
                 }
 
-                // Ensure at least a fallback frame is populated if UI poller is inactive
                 val frame = if (prevRt.latestFrame == null && displayId > 0 && SessionRuntimeState.daemonConnected) {
                     DaemonClient.fetchFrame(inst.id)
                 } else {
@@ -236,44 +332,39 @@ class InstanceMonitorService : Service() {
                     pid = pid,
                     displayId = displayId,
                     cpuPercent = procCpu,
+                    ramUsedMb = procRamMb,
+                    frameWidth = frame?.width ?: curW,
+                    frameHeight = frame?.height ?: curH,
+                    isPortrait = curPortrait,
+                    detectedUsername = detectedUser,
                     state = InstanceState.IN_GAME,
-                    isAutoTapping = inst.autoTapEnabled,
+                    isAutoTapping = freshConfig.autoTapEnabled,
                     lastTapEpochMs = nextLastTap,
                     tapCycleIndex = nextTapIndex,
                     latestFrame = frame,
                     statusNote = "In game • CPU $procCpu%"
                 )
-
-                val desiredStatus = "In game • CPU $procCpu%"
-                if (inst.statusText != desiredStatus || inst.virtualDisplayId != displayId) {
-                    updatedConfigs[idx] = inst.copy(
-                        virtualDisplayId = displayId,
-                        statusText = desiredStatus
-                    )
-                    repoDirty = true
-                }
             } else {
                 val sinceLaunch = now - prevRt.lastLaunchEpochMs
                 if (prevRt.lastLaunchEpochMs > 0L && sinceLaunch < 16_000L) {
                     SessionRuntimeState.runtimeById[inst.id] = prevRt.copy(
                         pid = -1,
+                        cpuPercent = 0,
+                        ramUsedMb = 0,
                         state = InstanceState.STARTING,
                         statusNote = "Starting (${sinceLaunch / 1000L}s)"
                     )
                 } else if (inst.autoRejoin && hasRoot && (now - prevRt.lastRejoinEpochMs) > 12_000L) {
-                    val nextRejoins = inst.rejoinCount + 1
-                    updatedConfigs[idx] = inst.copy(
-                        rejoinCount = nextRejoins,
-                        statusText = "Rejoining (#$nextRejoins)..."
-                    )
-                    repoDirty = true
-                    repository.saveInstances(updatedConfigs)
+                    repository.updateInstance(inst.id) { cur ->
+                        cur.copy(rejoinCount = cur.rejoinCount + 1, statusText = "Rejoining...")
+                    }
                     handleStartOne(inst.id, isRejoin = true)
                     return
                 } else {
                     SessionRuntimeState.runtimeById[inst.id] = prevRt.copy(
                         pid = -1,
                         cpuPercent = 0,
+                        ramUsedMb = 0,
                         state = if (hasRoot) InstanceState.ERROR else InstanceState.STARTING,
                         statusNote = if (hasRoot) "Not running (Rejoin paused)" else "Root needed"
                     )
@@ -281,24 +372,21 @@ class InstanceMonitorService : Service() {
             }
         }
 
-        if (repoDirty) {
-            repository.saveInstances(updatedConfigs)
-        }
-        updateNotification(inGameCount, updatedConfigs.size)
+        updateNotification(inGameCount, list.size)
         postUiRefresh()
     }
 
     private fun handleStartAll() {
-        cancelStaggerFlag = false
         val list = repository.loadInstances()
         val settings = repository.loadGlobalSettings()
         if (list.isEmpty()) return
 
-        val queued = list.map {
-            if (!it.isRunning) it.copy(isRunning = true, statusText = "Queued...") else it
-        }
-        repository.saveInstances(queued)
-        for (item in queued) {
+        for (item in list) {
+            if (!item.isRunning) {
+                repository.updateInstance(item.id) { cur ->
+                    cur.copy(isRunning = true, statusText = "Queued...")
+                }
+            }
             val curState = SessionRuntimeState.runtimeById[item.id]?.state
             if (curState == null || curState == InstanceState.STOPPED) {
                 SessionRuntimeState.runtimeById[item.id] = InstanceRuntime(
@@ -310,38 +398,44 @@ class InstanceMonitorService : Service() {
         }
         postUiRefresh()
 
-        for ((index, item) in queued.withIndex()) {
-            if (cancelStaggerFlag || shuttingDown) break
+        for ((index, item) in list.withIndex()) {
+            if (cancelStaggerFlag || shuttingDown || Thread.currentThread().isInterrupted) break
             val latest = repository.loadInstances().find { it.id == item.id } ?: continue
             if (!latest.isRunning) continue
             val existingPid = if (RootShell.isRootAvailable()) RootShell.getMainPid(latest.packageName) else -1
             if (existingPid <= 0) {
                 handleStartOne(latest.id, isRejoin = false)
-                if (index < queued.lastIndex && !cancelStaggerFlag && !shuttingDown) {
-                    Thread.sleep(settings.staggerDelaySec.coerceIn(3, 60) * 1000L)
+                if (index < list.lastIndex && !cancelStaggerFlag && !shuttingDown) {
+                    try {
+                        Thread.sleep(settings.staggerDelaySec.coerceIn(3, 60) * 1000L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
                 }
             }
         }
     }
 
     private fun handleRejoinAll() {
-        cancelStaggerFlag = false
         val list = repository.loadInstances().filter { it.isRunning }
         val settings = repository.loadGlobalSettings()
         for ((index, item) in list.withIndex()) {
-            if (cancelStaggerFlag || shuttingDown) break
+            if (cancelStaggerFlag || shuttingDown || Thread.currentThread().isInterrupted) break
             handleStartOne(item.id, isRejoin = true)
             if (index < list.lastIndex && !cancelStaggerFlag && !shuttingDown) {
-                Thread.sleep(settings.staggerDelaySec.coerceIn(3, 60) * 1000L)
+                try {
+                    Thread.sleep(settings.staggerDelaySec.coerceIn(3, 60) * 1000L)
+                } catch (_: InterruptedException) {
+                    break
+                }
             }
         }
     }
 
     private fun handleStopAll() {
-        cancelStaggerFlag = true
         val list = repository.loadInstances()
         val hasRoot = RootShell.isRootAvailable()
-        val updated = list.map { inst ->
+        for (inst in list) {
             if (hasRoot) {
                 for (pid in RootShell.getAllPids(inst.packageName)) {
                     SystemTelemetry.ensureResumed(pid)
@@ -354,20 +448,17 @@ class InstanceMonitorService : Service() {
                 state = InstanceState.STOPPED,
                 statusNote = "Stopped"
             )
-            inst.copy(isRunning = false, virtualDisplayId = -1, statusText = "Stopped")
+            repository.updateInstance(inst.id) { cur ->
+                cur.copy(isRunning = false, virtualDisplayId = -1, statusText = "Stopped")
+            }
         }
-        repository.saveInstances(updated)
         releaseWakeLock()
-        updateNotification(0, updated.size)
+        updateNotification(0, list.size)
         postUiRefresh()
     }
 
     private fun handleStartOne(instanceId: String, isRejoin: Boolean) {
-        val list = repository.loadInstances().toMutableList()
-        val idx = list.indexOfFirst { it.id == instanceId }
-        if (idx < 0) return
-
-        val inst = list[idx]
+        val inst = repository.loadInstances().find { it.id == instanceId } ?: return
         val now = System.currentTimeMillis()
         val hasRoot = RootShell.isRootAvailable(forceRefresh = true)
         SessionRuntimeState.rootAvailable = hasRoot
@@ -378,8 +469,9 @@ class InstanceMonitorService : Service() {
                 state = InstanceState.ERROR,
                 statusNote = "Root (su) access denied"
             )
-            list[idx] = inst.copy(isRunning = false, statusText = "Root access required")
-            repository.saveInstances(list)
+            repository.updateInstance(inst.id) { cur ->
+                cur.copy(isRunning = false, statusText = "Root access required")
+            }
             postUiRefresh()
             return
         }
@@ -391,24 +483,26 @@ class InstanceMonitorService : Service() {
                 SystemTelemetry.ensureResumed(oldPid)
             }
             RootShell.forceStop(inst.packageName)
-            Thread.sleep(450L)
+            Thread.sleep(400L)
         }
 
         SessionRuntimeState.daemonConnected = DaemonClient.ensureRunning(this)
+        val settings = repository.loadGlobalSettings()
+        val targetLink = inst.placeIdOrLink.ifBlank { settings.defaultTargetLink }
+        // If no game link (login/home), start in Portrait; if joining game, start in Landscape unless forced Portrait
+        val initialPortrait = when (inst.orientationMode) {
+            1 -> true
+            2 -> false
+            else -> targetLink.isBlank()
+        }
+        val (dw, dh, ddpi) = computeDimensions(inst, initialPortrait)
+
         val displayId = if (SessionRuntimeState.daemonConnected) {
-            DaemonClient.ensureVirtualDisplay(
-                context = this,
-                instanceId = inst.id,
-                width = inst.performanceProfile.virtualWidth,
-                height = inst.performanceProfile.virtualHeight,
-                dpi = inst.performanceProfile.virtualDpi
-            )
+            DaemonClient.ensureVirtualDisplay(this, inst.id, dw, dh, ddpi)
         } else {
             -1
         }
 
-        val settings = repository.loadGlobalSettings()
-        val targetLink = inst.placeIdOrLink.ifBlank { settings.defaultTargetLink }
         val launched = RootShell.launchOnDisplay(
             context = this,
             packageName = inst.packageName,
@@ -423,10 +517,16 @@ class InstanceMonitorService : Service() {
         } else {
             InstanceState.ERROR
         }
+        val username = inst.robloxUsername.ifBlank { RootShell.detectRobloxUsername(inst.packageName).orEmpty() }
 
         SessionRuntimeState.runtimeById[inst.id] = prevRt.copy(
             displayId = displayId,
+            frameWidth = dw,
+            frameHeight = dh,
+            isPortrait = initialPortrait,
+            detectedUsername = username,
             state = state,
+            isAutoTapping = inst.autoTapEnabled,
             lastLaunchEpochMs = now,
             lastRejoinEpochMs = if (isRejoin) now else prevRt.lastRejoinEpochMs,
             startedAtEpochMs = now,
@@ -439,23 +539,21 @@ class InstanceMonitorService : Service() {
             }
         )
 
-        list[idx] = inst.copy(
-            isRunning = launched,
-            virtualDisplayId = displayId,
-            rejoinCount = newRejoinCount,
-            startedAtEpochMs = now,
-            statusText = SessionRuntimeState.runtimeById[inst.id]?.statusNote ?: "Starting"
-        )
-        repository.saveInstances(list)
+        repository.updateInstance(inst.id) { cur ->
+            cur.copy(
+                isRunning = launched,
+                virtualDisplayId = displayId,
+                rejoinCount = newRejoinCount,
+                robloxUsername = username.ifBlank { cur.robloxUsername },
+                startedAtEpochMs = now,
+                statusText = SessionRuntimeState.runtimeById[inst.id]?.statusNote ?: "Starting"
+            )
+        }
         postUiRefresh()
     }
 
     private fun handleStopOne(instanceId: String) {
-        val list = repository.loadInstances().toMutableList()
-        val idx = list.indexOfFirst { it.id == instanceId }
-        if (idx < 0) return
-
-        val inst = list[idx]
+        val inst = repository.loadInstances().find { it.id == instanceId } ?: return
         if (RootShell.isRootAvailable()) {
             for (pid in RootShell.getAllPids(inst.packageName)) {
                 SystemTelemetry.ensureResumed(pid)
@@ -469,14 +567,38 @@ class InstanceMonitorService : Service() {
             state = InstanceState.STOPPED,
             statusNote = "Stopped"
         )
-        list[idx] = inst.copy(isRunning = false, virtualDisplayId = -1, statusText = "Stopped")
-        repository.saveInstances(list)
+        repository.updateInstance(inst.id) { cur ->
+            cur.copy(isRunning = false, virtualDisplayId = -1, statusText = "Stopped")
+        }
+        postUiRefresh()
+    }
+
+    private fun handleRotateOne(instanceId: String) {
+        val inst = repository.loadInstances().find { it.id == instanceId } ?: return
+        val rt = SessionRuntimeState.runtimeById[inst.id] ?: InstanceRuntime(inst.id)
+        val nextPortrait = !rt.isPortrait
+        val nextOriMode = if (nextPortrait) 1 else 2
+
+        val updated = repository.updateInstance(inst.id) { cur ->
+            cur.copy(orientationMode = nextOriMode)
+        } ?: inst
+
+        val (rw, rh, rdpi) = computeDimensions(updated, nextPortrait)
+        if (rt.displayId > 0 && SessionRuntimeState.daemonConnected) {
+            if (DaemonClient.resizeVirtualDisplay(inst.id, rw, rh, rdpi)) {
+                SessionRuntimeState.runtimeById[inst.id] = rt.copy(
+                    frameWidth = rw,
+                    frameHeight = rh,
+                    isPortrait = nextPortrait,
+                    latestFrame = null
+                )
+            }
+        }
         postUiRefresh()
     }
 
     private fun handleJumpMain(instanceId: String) {
-        val list = repository.loadInstances()
-        val inst = list.find { it.id == instanceId } ?: return
+        val inst = repository.loadInstances().find { it.id == instanceId } ?: return
         val settings = repository.loadGlobalSettings()
 
         if (RootShell.isRootAvailable()) {
@@ -501,32 +623,6 @@ class InstanceMonitorService : Service() {
                     startService(Intent(this, FloatingReturnService::class.java))
                 }
             }
-        }
-    }
-
-    private fun handleFullShutdown(stopInstances: Boolean) {
-        shuttingDown = true
-        cancelStaggerFlag = true
-        if (stopInstances) {
-            handleStopAll()
-        } else {
-            // Ensure any CPU-throttled processes are resumed before daemon stops
-            if (RootShell.isRootAvailable()) {
-                for (inst in repository.loadInstances()) {
-                    for (pid in RootShell.getAllPids(inst.packageName)) {
-                        SystemTelemetry.ensureResumed(pid)
-                    }
-                }
-            }
-        }
-        runCatching { DaemonClient.shutdownDaemon() }
-        runCatching { RootShell.shutdown() }
-        SessionRuntimeState.daemonConnected = false
-        mainHandler.post {
-            runCatching { stopService(Intent(this, FloatingReturnService::class.java)) }
-            releaseWakeLock()
-            stopForeground(true)
-            stopSelf()
         }
     }
 
@@ -603,9 +699,8 @@ class InstanceMonitorService : Service() {
         const val ACTION_STOP_ONE = "com.kenshi.multimanager.ACTION_STOP_ONE"
         const val ACTION_REJOIN_ONE = "com.kenshi.multimanager.ACTION_REJOIN_ONE"
         const val ACTION_JUMP_MAIN = "com.kenshi.multimanager.ACTION_JUMP_MAIN"
-        const val ACTION_SHUTDOWN_APP = "com.kenshi.multimanager.ACTION_SHUTDOWN_APP"
+        const val ACTION_ROTATE_ONE = "com.kenshi.multimanager.ACTION_ROTATE_ONE"
         const val EXTRA_INSTANCE_ID = "extra_instance_id"
-        const val EXTRA_STOP_INSTANCES = "extra_stop_instances"
 
         fun sendCommand(context: Context, action: String, instanceId: String? = null) {
             val intent = Intent(context, InstanceMonitorService::class.java).apply {
@@ -615,16 +710,6 @@ class InstanceMonitorService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
-                context.startService(intent)
-            }
-        }
-
-        fun shutdownApp(context: Context, stopInstances: Boolean) {
-            val intent = Intent(context, InstanceMonitorService::class.java).apply {
-                action = ACTION_SHUTDOWN_APP
-                putExtra(EXTRA_STOP_INSTANCES, stopInstances)
-            }
-            runCatching {
                 context.startService(intent)
             }
         }

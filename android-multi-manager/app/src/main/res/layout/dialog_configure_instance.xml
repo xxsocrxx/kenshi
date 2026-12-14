@@ -74,7 +74,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Performance Profile (CPU &amp; FPS Limit)"
+            android:text="Performance Profile (CPU + RAM Limit)"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -89,13 +89,29 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="CPU Limit Aktif: 50% (Balanced)"
+            android:text="CPU Limit: 50% (Balanced)"
             android:textColor="#38BDF8"
             android:textSize="12sp"
             android:textStyle="bold" />
 
         <SeekBar
             android:id="@+id/sbCpuCap"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" />
+
+        <TextView
+            android:id="@+id/tvRamLimitValue"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="RAM Limit: 2.0 GB (Balanced)"
+            android:textColor="#F59E0B"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:id="@+id/sbRamLimit"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp" />

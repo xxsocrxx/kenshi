@@ -39,11 +39,7 @@ object RootShell {
         }
         val res = execOneshot("id", timeoutMs = 3000L)
         val ok = res.exitCode == 0 && res.output.contains("uid=0")
-        if (ok) {
-            cachedRootAvailable = true
-        } else {
-            cachedRootAvailable = null
-        }
+        cachedRootAvailable = if (ok) true else null
         return ok
     }
 
@@ -160,7 +156,6 @@ object RootShell {
         val pid = res.output.lineSequence().firstOrNull()?.trim()?.toIntOrNull()
         if (pid != null && pid > 0) return pid
 
-        // Fallback via pidof (pick smallest PID when exact cmdline check unavailable)
         val pidofRes = exec("pidof $safePkg 2>/dev/null || true", timeoutMs = 2500L)
         val pids = pidofRes.output.trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
         return pids.minOrNull() ?: -1
@@ -183,6 +178,64 @@ object RootShell {
 
     fun getPid(packageName: String): Int = getMainPid(packageName)
 
+    fun detectRobloxUsername(packageName: String): String? {
+        val safePkg = sanitizeShellArg(packageName)
+        if (safePkg.isBlank()) return null
+        val cmd = """
+            for f in "/data/data/$safePkg/files/appStorage.json" "/data/user/0/$safePkg/files/appStorage.json"; do
+              if [ -f "${'$'}f" ]; then
+                grep -oE '"Username"\s*:\s*"[^"]+"' "${'$'}f" | head -n 1
+                exit 0
+              fi
+            done
+            for d in "/data/data/$safePkg/shared_prefs" "/data/user/0/$safePkg/shared_prefs"; do
+              if [ -d "${'$'}d" ]; then
+                grep -rhE 'Username|username' "${'$'}d" 2>/dev/null | head -n 3
+                exit 0
+              fi
+            done
+        """.trimIndent()
+        val res = exec(cmd, timeoutMs = 3000L)
+        if (res.exitCode != 0 || res.output.isBlank()) return null
+        val jsonMatch = Regex(""""Username"\s*:\s*"([A-Za-z0-9_]{2,24})"""").find(res.output)
+        if (jsonMatch != null) return jsonMatch.groupValues[1]
+        val xmlMatch = Regex(""">([A-Za-z0-9_]{3,20})<""").find(res.output)
+        return xmlMatch?.groupValues?.getOrNull(1)
+    }
+
+    /**
+     * Inspects ActivityManager for the active orientation of a package:
+     * Returns 1 = Portrait, 2 = Landscape, 0 = Unknown.
+     */
+    fun detectPackageOrientation(packageName: String): Int {
+        val safePkg = sanitizeShellArg(packageName)
+        if (safePkg.isBlank()) return 0
+        val res = exec(
+            "dumpsys activity activities 2>/dev/null | grep -E 'ActivityRecord\\{.*$safePkg|mOrientation=' | grep -A 3 '$safePkg' | head -n 8",
+            timeoutMs = 2500L
+        )
+        val out = res.output
+        if (out.isBlank()) return 0
+
+        // Check if Roblox is currently in Login/Home activity (portrait) vs GameEngine (landscape)
+        if (out.contains("ActivityNativeMain") || out.contains("RobloxActivity") || out.contains("GameActivity")) {
+            val oriMatch = Regex("""mOrientation=(-?\d+)""").find(out)
+            val ori = oriMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+            return when (ori) {
+                1, 7, 9, 12 -> 1 // SCREEN_ORIENTATION_PORTRAIT / SENSOR_PORTRAIT
+                0, 6, 8, 11 -> 2 // SCREEN_ORIENTATION_LANDSCAPE / SENSOR_LANDSCAPE
+                else -> 0
+            }
+        }
+        val oriMatch = Regex("""mOrientation=(-?\d+)""").find(out)
+        val ori = oriMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return when (ori) {
+            1, 7, 9, 12 -> 1
+            0, 6, 8, 11 -> 2
+            else -> 0
+        }
+    }
+
     fun forceStop(packageName: String) {
         val safePkg = sanitizeShellArg(packageName)
         exec("am force-stop $safePkg", timeoutMs = 4000L)
@@ -197,7 +250,6 @@ object RootShell {
         val safePkg = sanitizeShellArg(packageName)
         val parsed = RobloxLinkParser.parse(targetInput)
 
-        // When launching onto a dedicated VirtualDisplay, ensure no stale Display-0 task intercepts it
         if (displayId > 0) {
             val existing = getMainPid(packageName)
             if (existing > 0) {
@@ -219,7 +271,6 @@ object RootShell {
         val displayFlag = if (displayId > 0) "--display $displayId " else ""
         val windowFlags = if (displayId > 0) "--windowingMode 1 " else ""
 
-        // Pure Home launch when no Place ID or Private Server link is configured
         if (targetInput.isBlank()) {
             val resComp = exec("cmd package resolve-activity --brief $safePkg | tail -n 1")
             val component = resComp.output.lineSequence().lastOrNull()?.trim().orEmpty()

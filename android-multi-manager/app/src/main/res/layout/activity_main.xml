@@ -116,16 +116,16 @@
             android:gravity="center"
             android:orientation="horizontal"
             android:paddingHorizontal="14dp"
-            android:paddingVertical="10dp"
+            android:paddingVertical="8dp"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent">
 
             <com.kenshi.multimanager.ui.TelemetryGaugeView
                 android:id="@+id/gaugeTelemetry"
-                android:layout_width="68dp"
-                android:layout_height="68dp"
-                android:layout_marginEnd="16dp" />
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:layout_marginEnd="14dp" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -147,13 +147,13 @@
                     android:layout_height="wrap_content"
                     android:text="0.0 GB of 0.0 GB • 0%"
                     android:textColor="#F8FAFC"
-                    android:textSize="14sp"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="4dp"
                     android:text="● CPU"
                     android:textColor="#38BDF8"
                     android:textSize="11sp"
@@ -165,7 +165,7 @@
                     android:layout_height="wrap_content"
                     android:text="0% all instances"
                     android:textColor="#F8FAFC"
-                    android:textSize="14sp"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
@@ -314,7 +314,7 @@
             android:id="@+id/rvInstances"
             android:layout_width="0dp"
             android:layout_height="0dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
@@ -382,7 +382,7 @@
             android:layout_weight="1" />
     </LinearLayout>
 
-    <!-- Tab 3: Settings -->
+    <!-- Tab 3: Global Settings -->
     <ScrollView
         android:id="@+id/layoutTabSettings"
         android:layout_width="0dp"
@@ -405,39 +405,144 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Global Private Server / Place ID"
+                android:text="Global Instance Preset (Terapkan ke Semua Instance)"
                 android:textColor="#F8FAFC"
-                android:textSize="13sp"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Private Server / Place ID"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <EditText
                 android:id="@+id/etGlobalTargetLink"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="4dp"
                 android:hint="https://www.roblox.com/share?code=...&amp;type=Server or Place ID"
                 android:inputType="textUri"
                 android:textColor="#F8FAFC"
                 android:textColorHint="#64748B"
                 android:textSize="12sp" />
 
-            <Button
-                android:id="@+id/btnApplyTargetToAll"
+            <TextView
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Performance Profile (CPU + RAM)"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <Spinner
+                android:id="@+id/spGlobalProfile"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+
+            <TextView
+                android:id="@+id/tvGlobalCpuValue"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Global CPU Limit: 50% (Balanced)"
+                android:textColor="#38BDF8"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <SeekBar
+                android:id="@+id/sbGlobalCpuCap"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+
+            <TextView
+                android:id="@+id/tvGlobalRamValue"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Global RAM Limit: 2.0 GB (Balanced)"
+                android:textColor="#F59E0B"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <SeekBar
+                android:id="@+id/sbGlobalRamLimit"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/swGlobalAutoRejoin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Global Auto-Rejoin on Drop"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+
+            <Spinner
+                android:id="@+id/spGlobalScheduledRejoin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/swGlobalAutoTap"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Global Anti-20-Min AFK Auto-Tap"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/etGlobalTapIntervalSec"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:hint="Interval detik (default 180)"
+                android:inputType="number"
+                android:textColor="#F8FAFC"
+                android:textColorHint="#64748B"
+                android:textSize="12sp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/swGlobalAntiAfkSwipe"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
+                android:text="Include micro-swipe jitter (anti-idle)"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnApplyGlobalToAllInstances"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="10dp"
                 android:backgroundTint="#4F46E5"
-                android:text="Apply Private Server / Link to All Instances"
+                android:text="Terapkan Semua Setting ke Seluruh Instance"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginVertical="14dp"
+                android:background="#1E293B" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:text="Staggered Start Delay (seconds between instances)"
-                android:textColor="#F8FAFC"
-                android:textSize="13sp"
+                android:text="Staggered Start Delay (detik antar instance)"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <EditText
@@ -455,7 +560,7 @@
                 android:id="@+id/swKeepAwake"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:text="Keep CPU Awake While AFK (WakeLock)"
                 android:textColor="#E2E8F0"
                 android:textSize="13sp" />
@@ -482,7 +587,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="12dp"
                 android:orientation="horizontal">
 
                 <Button
@@ -492,7 +597,7 @@
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:backgroundTint="#1E293B"
-                    android:text="Overlay Permission"
+                    android:text="Overlay"
                     android:textColor="#E2E8F0"
                     android:textSize="11sp" />
 
@@ -577,7 +682,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Pre-Flight Startup Gateway Overlay -->
+    <!-- Pre-Flight Startup Gateway Overlay (First-Time Only) -->
     <ScrollView
         android:id="@+id/layoutGateway"
         android:layout_width="0dp"
@@ -609,11 +714,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Pastikan syarat di bawah sudah aktif sebelum menjalankan multi-instance AFK di Redfinger."
+                android:text="Halaman ini muncul sekali di awal. Pastikan syarat di bawah aktif agar multi-instance &amp; Live View lancar."
                 android:textColor="#94A3B8"
                 android:textSize="12sp" />
 
-            <!-- Requirement 1: Root Access -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -657,7 +761,6 @@
                     android:textSize="11sp" />
             </LinearLayout>
 
-            <!-- Requirement 2: VirtualDisplay Daemon -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -701,7 +804,6 @@
                     android:textSize="11sp" />
             </LinearLayout>
 
-            <!-- Requirement 3: Battery Optimization -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -745,7 +847,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Set ke Unrestricted / Jangan Optimalkan agar service Auto-Rejoin tidak dimatikan Android saat AFK lama."
+                        android:text="Set ke Unrestricted agar Auto-Rejoin tidak dimatikan Android saat AFK lama."
                         android:textColor="#94A3B8"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -761,7 +863,6 @@
                     android:textSize="11sp" />
             </LinearLayout>
 
-            <!-- Requirement 4: Overlay Permission -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -805,7 +906,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Menampilkan tombol mengambang '⇄ Sessions' saat kamu klik Jump Fullscreen ke Roblox."
+                        android:text="Menampilkan tombol mengambang '⇄ Sessions' saat Jump Fullscreen."
                         android:textColor="#94A3B8"
                         android:textSize="11sp" />
                 </LinearLayout>

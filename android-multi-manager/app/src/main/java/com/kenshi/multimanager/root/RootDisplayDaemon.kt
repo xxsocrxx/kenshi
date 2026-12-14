@@ -38,19 +38,19 @@ import java.util.concurrent.TimeUnit
 /**
  * Root helper daemon launched via `app_process`.
  * Immediately drops to UID 1000 (system) so ActivityThread.systemMain() ("android")
- * matches UID, unlocking full VirtualDisplay creation, direct ActivityOptions launching,
- * continuous touch injection, and high-frequency SIGSTOP/SIGCONT CPU/FPS limiting.
+ * matches UID, unlocking full VirtualDisplay creation & live resize, direct ActivityOptions
+ * launching, continuous touch injection, and 80ms SIGSTOP/SIGCONT CPU/FPS limiting.
  */
 object RootDisplayDaemon {
 
-    private data class DisplaySlot(
+    private class DisplaySlot(
         val id: String,
-        val width: Int,
-        val height: Int,
-        val dpi: Int,
+        @Volatile var width: Int,
+        @Volatile var height: Int,
+        @Volatile var dpi: Int,
         val displayId: Int,
         val virtualDisplay: VirtualDisplay,
-        val imageReader: ImageReader,
+        @Volatile var imageReader: ImageReader,
         @Volatile var lastJpeg: ByteArray? = null
     )
 
@@ -71,7 +71,6 @@ object RootDisplayDaemon {
         val port = args.getOrNull(0)?.toIntOrNull() ?: 27183
         authToken = args.getOrNull(1).orEmpty()
 
-        // Switch from UID 0 (root) to UID 1000 (system) so DisplayManagerService accepts "android" package
         if (Process.myUid() == 0) {
             runCatching {
                 Os.setgid(1000)
@@ -125,7 +124,6 @@ object RootDisplayDaemon {
                     continue
                 }
 
-                // Resume all capped PIDs at start of slice
                 val snapshot = throttledPids.entries.toList()
                 var minCap = 100
                 for (entry in snapshot) {
@@ -146,7 +144,6 @@ object RootDisplayDaemon {
                     continue
                 }
 
-                // Run proportional slice per PID: sort ascending so lowest-cap PIDs pause earliest
                 val sorted = snapshot.filter { it.value in 10..95 }.sortedBy { it.value }
                 var elapsedMs = 0L
                 for (entry in sorted) {
@@ -226,10 +223,19 @@ object RootDisplayDaemon {
 
                 "/ensure" -> {
                     val id = query["id"].orEmpty().ifBlank { "default" }
-                    val w = (query["w"]?.toIntOrNull() ?: 640).coerceIn(240, 1280)
-                    val h = (query["h"]?.toIntOrNull() ?: 360).coerceIn(180, 1280)
+                    val w = (query["w"]?.toIntOrNull() ?: 640).coerceIn(200, 1440)
+                    val h = (query["h"]?.toIntOrNull() ?: 360).coerceIn(200, 1440)
                     val dpi = (query["dpi"]?.toIntOrNull() ?: 140).coerceIn(80, 320)
                     val res = ensureDisplayOnMainThread(id, w, h, dpi)
+                    writeJson(s.getOutputStream(), if (res.optBoolean("ok")) 200 else 500, res)
+                }
+
+                "/resize" -> {
+                    val id = query["id"].orEmpty().ifBlank { "default" }
+                    val w = (query["w"]?.toIntOrNull() ?: 640).coerceIn(200, 1440)
+                    val h = (query["h"]?.toIntOrNull() ?: 360).coerceIn(200, 1440)
+                    val dpi = (query["dpi"]?.toIntOrNull() ?: 140).coerceIn(80, 320)
+                    val res = resizeDisplayOnMainThread(id, w, h, dpi)
                     writeJson(s.getOutputStream(), if (res.optBoolean("ok")) 200 else 500, res)
                 }
 
@@ -250,9 +256,14 @@ object RootDisplayDaemon {
 
                 "/frame" -> {
                     val id = query["id"].orEmpty()
+                    val slot = slots[id]
                     val jpeg = captureFrameJpeg(id)
-                    if (jpeg != null) {
-                        writeBytes(s.getOutputStream(), 200, "image/jpeg", jpeg)
+                    if (jpeg != null && slot != null) {
+                        val extraHeaders = mapOf(
+                            "X-Width" to slot.width.toString(),
+                            "X-Height" to slot.height.toString()
+                        )
+                        writeBytes(s.getOutputStream(), 200, "image/jpeg", jpeg, extraHeaders)
                     } else {
                         writeJson(s.getOutputStream(), 404, JSONObject().put("ok", false).put("error", "no_frame"))
                     }
@@ -293,7 +304,7 @@ object RootDisplayDaemon {
                     }
                     writeJson(s.getOutputStream(), 200, JSONObject().put("ok", true))
                     Thread {
-                        Thread.sleep(120L)
+                        Thread.sleep(100L)
                         kotlin.system.exitProcess(0)
                     }.start()
                 }
@@ -307,17 +318,18 @@ object RootDisplayDaemon {
 
     private fun ensureDisplayOnMainThread(id: String, w: Int, h: Int, dpi: Int): JSONObject {
         val existing = slots[id]
-        if (existing != null && existing.width == w && existing.height == h && existing.dpi == dpi) {
-            return JSONObject().put("ok", true).put("displayId", existing.displayId)
+        if (existing != null) {
+            if (existing.width == w && existing.height == h && existing.dpi == dpi) {
+                return JSONObject().put("ok", true).put("displayId", existing.displayId)
+                    .put("w", existing.width).put("h", existing.height)
+            }
+            return resizeDisplayOnMainThread(id, w, h, dpi)
         }
 
         val resultObj = JSONObject()
         val latch = CountDownLatch(1)
         mainHandler?.post {
             try {
-                if (existing != null) {
-                    releaseDisplayInternal(id)
-                }
                 val ctx = systemContext ?: throw IllegalStateException("SystemContext unavailable")
                 val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
                     ?: throw IllegalStateException("DisplayManager unavailable")
@@ -335,6 +347,8 @@ object RootDisplayDaemon {
                 lastError = ""
                 resultObj.put("ok", true)
                 resultObj.put("displayId", displayId)
+                resultObj.put("w", w)
+                resultObj.put("h", h)
             } catch (t: Throwable) {
                 val msg = "${t.javaClass.simpleName}: ${t.message}"
                 lastError = msg
@@ -349,6 +363,42 @@ object RootDisplayDaemon {
         return resultObj
     }
 
+    private fun resizeDisplayOnMainThread(id: String, w: Int, h: Int, dpi: Int): JSONObject {
+        val slot = slots[id] ?: return ensureDisplayOnMainThread(id, w, h, dpi)
+        if (slot.width == w && slot.height == h && slot.dpi == dpi) {
+            return JSONObject().put("ok", true).put("displayId", slot.displayId).put("w", w).put("h", h)
+        }
+
+        val resultObj = JSONObject()
+        val latch = CountDownLatch(1)
+        mainHandler?.post {
+            try {
+                val oldReader = slot.imageReader
+                val newReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+                slot.virtualDisplay.setSurface(newReader.surface)
+                slot.virtualDisplay.resize(w, h, dpi)
+                slot.imageReader = newReader
+                slot.width = w
+                slot.height = h
+                slot.dpi = dpi
+                slot.lastJpeg = null
+                runCatching { oldReader.close() }
+                resultObj.put("ok", true)
+                resultObj.put("displayId", slot.displayId)
+                resultObj.put("w", w)
+                resultObj.put("h", h)
+            } catch (t: Throwable) {
+                resultObj.put("ok", false)
+                resultObj.put("error", "${t.javaClass.simpleName}: ${t.message}")
+            } finally {
+                latch.countDown()
+            }
+        } ?: return JSONObject().put("ok", false).put("error", "MainHandler unavailable")
+
+        latch.await(4, TimeUnit.SECONDS)
+        return resultObj
+    }
+
     private fun createVirtualDisplayProgressive(
         dm: DisplayManager,
         name: String,
@@ -358,15 +408,10 @@ object RootDisplayDaemon {
         surface: Surface
     ): VirtualDisplay {
         val flagAttempts = intArrayOf(
-            // PUBLIC(1) | OWN_CONTENT_ONLY(8) | SUPPORTS_TOUCH(64) | DESTROY_CONTENT_ON_REMOVAL(256) | TRUSTED(1024)
             1 or 8 or (1 shl 6) or (1 shl 8) or (1 shl 10),
-            // PUBLIC(1) | OWN_CONTENT_ONLY(8) | DESTROY_CONTENT_ON_REMOVAL(256) | TRUSTED(1024)
             1 or 8 or (1 shl 8) or (1 shl 10),
-            // PUBLIC(1) | OWN_CONTENT_ONLY(8) | SUPPORTS_TOUCH(64)
             1 or 8 or (1 shl 6),
-            // PUBLIC(1) | OWN_CONTENT_ONLY(8)
             1 or 8,
-            // PUBLIC(1)
             1
         )
         var lastErr: Throwable? = null
@@ -427,7 +472,6 @@ object RootDisplayDaemon {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && displayId > 0) {
             options.setLaunchDisplayId(displayId)
         }
-        // Force WINDOWING_MODE_FULLSCREEN (1) so apps don't open as floating freeform windows
         runCatching {
             val method = ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
             method.invoke(options, 1)
@@ -489,7 +533,7 @@ object RootDisplayDaemon {
                 fullBmp
             }
             val baos = ByteArrayOutputStream()
-            cropped.compress(Bitmap.CompressFormat.JPEG, 58, baos)
+            cropped.compress(Bitmap.CompressFormat.JPEG, 60, baos)
             cropped.recycle()
             val bytes = baos.toByteArray()
             slot.lastJpeg = bytes
@@ -573,18 +617,28 @@ object RootDisplayDaemon {
         writeBytes(out, status, "application/json", obj.toString().toByteArray(Charsets.UTF_8))
     }
 
-    private fun writeBytes(out: OutputStream, status: Int, contentType: String, body: ByteArray) {
+    private fun writeBytes(
+        out: OutputStream,
+        status: Int,
+        contentType: String,
+        body: ByteArray,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
         val statusText = when (status) {
             200 -> "OK"
             403 -> "Forbidden"
             404 -> "Not Found"
             else -> "Internal Server Error"
         }
-        val headers = "HTTP/1.1 $status $statusText\r\n" +
-            "Content-Type: $contentType\r\n" +
-            "Content-Length: ${body.size}\r\n" +
-            "Connection: close\r\n\r\n"
-        out.write(headers.toByteArray(Charsets.US_ASCII))
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 $status $statusText\r\n")
+        sb.append("Content-Type: $contentType\r\n")
+        sb.append("Content-Length: ${body.size}\r\n")
+        for ((k, v) in extraHeaders) {
+            sb.append("$k: $v\r\n")
+        }
+        sb.append("Connection: close\r\n\r\n")
+        out.write(sb.toString().toByteArray(Charsets.US_ASCII))
         out.write(body)
         out.flush()
     }

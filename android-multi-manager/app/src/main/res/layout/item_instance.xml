@@ -5,13 +5,14 @@
     android:layout_margin="4dp"
     android:background="@drawable/bg_card_dark"
     android:orientation="vertical"
-    android:padding="8dp">
+    android:padding="6dp">
 
-    <!-- Live Preview Box (hidden in List mode) -->
-    <FrameLayout
+    <!-- Exact Aspect-Ratio Live Preview (0 black bars) -->
+    <com.kenshi.multimanager.ui.AspectRatioFrameLayout
         android:id="@+id/framePreviewContainer"
         android:layout_width="match_parent"
-        android:layout_height="118dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
         android:background="#060911">
 
         <ImageView
@@ -19,14 +20,14 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:contentDescription="Live instance preview"
-            android:scaleType="fitCenter" />
+            android:scaleType="fitXY" />
 
         <TextView
             android:id="@+id/tvPreviewFallback"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:gravity="center"
-            android:padding="8dp"
+            android:padding="6dp"
             android:text="Stopped"
             android:textColor="#64748B"
             android:textSize="11sp" />
@@ -36,13 +37,13 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|start"
-            android:layout_margin="6dp"
+            android:layout_margin="5dp"
             android:background="@drawable/bg_badge_tapping"
-            android:paddingHorizontal="8dp"
-            android:paddingVertical="3dp"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="2dp"
             android:text="● AUTO TAPPING"
             android:textColor="#FFFFFF"
-            android:textSize="9sp"
+            android:textSize="8sp"
             android:textStyle="bold"
             android:visibility="gone" />
 
@@ -51,7 +52,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|end"
-            android:layout_margin="6dp"
+            android:layout_margin="5dp"
             android:background="#99000000"
             android:paddingHorizontal="6dp"
             android:paddingVertical="2dp"
@@ -59,15 +60,16 @@
             android:textColor="#E2E8F0"
             android:textSize="9sp"
             android:visibility="gone" />
-    </FrameLayout>
+    </com.kenshi.multimanager.ui.AspectRatioFrameLayout>
 
-    <!-- Title + Status Pill -->
+    <!-- Row 1: Name + Status Pill (Shown in Wall, Grid, Focus) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="5dp"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingHorizontal="2dp">
 
         <TextView
             android:id="@+id/tvAccountTitle"
@@ -78,7 +80,7 @@
             android:maxLines="1"
             android:text="Instance 1"
             android:textColor="#F8FAFC"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
@@ -86,97 +88,120 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_badge_green"
-            android:paddingHorizontal="7dp"
+            android:paddingHorizontal="6dp"
             android:paddingVertical="2dp"
             android:text="● Stopped"
             android:textColor="#94A3B8"
-            android:textSize="10sp"
+            android:textSize="9sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvPackageAndTarget"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="com.roblox.client • Roblox Home"
-        android:textColor="#94A3B8"
-        android:textSize="10sp" />
-
-    <TextView
-        android:id="@+id/tvMetricsLine"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="Cap 50% • Rejoin ON (0) • AFK 180s"
-        android:textColor="#64748B"
-        android:textSize="10sp" />
-
-    <!-- Action Controls -->
+    <!-- Grid & Focus Details (hidden in Wall mode for ultra-clean tiles) -->
     <LinearLayout
+        android:id="@+id/layoutGridDetails"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="2dp">
+
+        <TextView
+            android:id="@+id/tvUsernameAndTarget"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Roblox • Share link"
+            android:textColor="#94A3B8"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/tvMetricsLine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="RAM 0.00/2.0G • CPU 0%/50% • Up 0m"
+            android:textColor="#64748B"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <!-- Focus-Only Action Controls -->
+    <LinearLayout
+        android:id="@+id/rowFocusControls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:visibility="gone">
 
         <Button
-            android:id="@+id/btnStartStop"
+            android:id="@+id/btnFocusStartStop"
             android:layout_width="0dp"
-            android:layout_height="32dp"
+            android:layout_height="34dp"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:backgroundTint="#4F46E5"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:paddingHorizontal="4dp"
+            android:paddingHorizontal="6dp"
             android:text="Start"
             android:textColor="#FFFFFF"
             android:textSize="10sp" />
 
         <Button
-            android:id="@+id/btnRejoin"
+            android:id="@+id/btnFocusRejoin"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="34dp"
             android:layout_marginEnd="4dp"
             android:backgroundTint="#1E293B"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minWidth="44dp"
+            android:minWidth="40dp"
             android:paddingHorizontal="8dp"
             android:text="↻"
             android:textColor="#E2E8F0"
             android:textSize="12sp" />
 
         <Button
-            android:id="@+id/btnJumpMain"
+            android:id="@+id/btnFocusToggleTap"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="4dp"
+            android:backgroundTint="#10B981"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="⚡ Tap ON"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp" />
+
+        <Button
+            android:id="@+id/btnFocusRotate"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
             android:layout_marginEnd="4dp"
             android:backgroundTint="#1E293B"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minWidth="42dp"
+            android:minWidth="40dp"
             android:paddingHorizontal="8dp"
-            android:text="↗"
+            android:text="⟳"
             android:textColor="#E2E8F0"
-            android:textSize="11sp" />
+            android:textSize="12sp" />
 
         <Button
-            android:id="@+id/btnConfigure"
+            android:id="@+id/btnFocusZoom"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:backgroundTint="#1E293B"
+            android:layout_height="34dp"
+            android:backgroundTint="#6366F1"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minWidth="42dp"
-            android:paddingHorizontal="8dp"
-            android:text="⚙"
-            android:textColor="#E2E8F0"
-            android:textSize="11sp" />
+            android:paddingHorizontal="10dp"
+            android:text="🔍 Zoom"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp" />
     </LinearLayout>
 
 </LinearLayout>
