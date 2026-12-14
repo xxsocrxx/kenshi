@@ -36,6 +36,8 @@ import com.kenshi.multimanager.service.FloatingReturnService
 import com.kenshi.multimanager.service.InstanceMonitorService
 import com.kenshi.multimanager.service.InstanceRuntime
 import com.kenshi.multimanager.service.SessionRuntimeState
+import com.kenshi.multimanager.ui.CloneAppAdapter
+import com.kenshi.multimanager.ui.InstanceAdapter
 import com.kenshi.multimanager.util.InstalledCloneApp
 import com.kenshi.multimanager.util.PackageScanner
 import com.kenshi.multimanager.util.RobloxLinkParser
