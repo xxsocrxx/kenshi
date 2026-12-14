@@ -1,0 +1,2 @@
+rootProject.name = "KenshiMultiManager"
+include ':app'

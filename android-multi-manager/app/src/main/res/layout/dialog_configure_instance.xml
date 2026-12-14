@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <EditText
+            android:id="@+id/etAccountLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Instance / Account label"
+            android:inputType="text" />
+
+        <EditText
+            android:id="@+id/etPlaceIdOrLink"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="Place ID or Roblox game link"
+            android:inputType="textUri" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Performance Profile"
+            android:textStyle="bold" />
+
+        <Spinner
+            android:id="@+id/spPerformanceProfile"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" />
+
+        <TextView
+            android:id="@+id/tvCpuCapValue"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="CPU Cap: 60%"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:id="@+id/sbCpuCap"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" />
+
+        <Switch
+            android:id="@+id/swAutoRejoin"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Auto-Rejoin on Drop" />
+
+        <Switch
+            android:id="@+id/swAutoTap"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Auto-Tapper Schedule" />
+
+        <EditText
+            android:id="@+id/etTapInterval"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:hint="Tap interval (ms, min 100)"
+            android:inputType="number" />
+
+        <EditText
+            android:id="@+id/etAutoExecScript"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="Auto-execute script snippet / note"
+            android:inputType="textMultiLine" />
+
+    </LinearLayout>
+</ScrollView>
