@@ -1,0 +1,5 @@
+apk/
+*.apk
+.gradle/
+android-multi-manager/.gradle/
+android-multi-manager/app/build/

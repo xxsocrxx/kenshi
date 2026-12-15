@@ -88,21 +88,22 @@ object RobloxCookieInjector {
 
         var db: SQLiteDatabase? = null
         try {
-            db = SQLiteDatabase.openOrCreateDatabase(tempDb, null)
-            runCatching { db.rawQuery("PRAGMA journal_mode=DELETE", null).close() }
+            val sqliteDb = SQLiteDatabase.openOrCreateDatabase(tempDb, null)
+            db = sqliteDb
+            runCatching { sqliteDb.rawQuery("PRAGMA journal_mode=DELETE", null).close() }
 
-            if (!tableExists(db, "cookies")) {
-                createChromiumCookiesSchema(db)
+            if (!tableExists(sqliteDb, "cookies")) {
+                createChromiumCookiesSchema(sqliteDb)
             }
 
-            val cols = readColumns(db, "cookies")
+            val cols = readColumns(sqliteDb, "cookies")
             val nowSec = System.currentTimeMillis() / 1000L
             val createdUtc = (nowSec + 11644473600L) * 1_000_000L
             val expiresUtc = createdUtc + (365L * 24L * 3600L * 1_000_000L)
 
-            db.beginTransaction()
+            sqliteDb.beginTransaction()
             try {
-                db.delete(
+                sqliteDb.delete(
                     "cookies",
                     "name = ? AND (host_key LIKE ? OR host_key LIKE ?)",
                     arrayOf(".ROBLOSECURITY", "%roblox.com%", "%.roblox.com%")
@@ -141,15 +142,15 @@ object RobloxCookieInjector {
                 putIfCol("source_type", 0)
                 putIfCol("has_cross_site_ancestor", 0)
 
-                val inserted = db.insertOrThrow("cookies", null, cv)
+                val inserted = sqliteDb.insertOrThrow("cookies", null, cv)
                 if (inserted < 0L) {
                     throw IllegalStateException("Insert returned -1")
                 }
-                db.setTransactionSuccessful()
+                sqliteDb.setTransactionSuccessful()
             } finally {
-                db.endTransaction()
+                sqliteDb.endTransaction()
             }
-            db.close()
+            sqliteDb.close()
             db = null
         } catch (t: Throwable) {
             runCatching { db?.close() }
