@@ -16,13 +16,10 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -32,6 +29,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.kenshi.multimanager.data.InstanceRepository
 import com.kenshi.multimanager.databinding.ActivityMainBinding
+import com.kenshi.multimanager.model.GlobalSettings
 import com.kenshi.multimanager.model.InstanceConfig
 import com.kenshi.multimanager.model.InstanceState
 import com.kenshi.multimanager.model.LiveViewMode
@@ -44,8 +42,9 @@ import com.kenshi.multimanager.service.FullShutdownHelper
 import com.kenshi.multimanager.service.InstanceMonitorService
 import com.kenshi.multimanager.service.InstanceRuntime
 import com.kenshi.multimanager.service.SessionRuntimeState
+import com.kenshi.multimanager.ui.AutoTapIntervalDialog
 import com.kenshi.multimanager.ui.CloneAppAdapter
-import com.kenshi.multimanager.ui.FocusZoomDialog
+import com.kenshi.multimanager.ui.FullControlActivity
 import com.kenshi.multimanager.ui.InstanceAdapter
 import com.kenshi.multimanager.ui.UiSwitchStyler
 import com.kenshi.multimanager.util.InstalledCloneApp
@@ -73,11 +72,12 @@ class MainActivity : AppCompatActivity() {
     private var detectedApps: List<InstalledCloneApp> = emptyList()
     private var currentViewMode: LiveViewMode = LiveViewMode.GRID
     private var currentNavTab: NavTab = NavTab.SESSIONS
+    private var currentSettingsSubTab: SettingsSubTab = SettingsSubTab.SERVER
     private var focusedInstanceId: String? = null
     private var gatewayVisible: Boolean = false
-    private var activeZoomDialog: FocusZoomDialog? = null
 
     private enum class NavTab { SESSIONS, CLONES, SETTINGS }
+    private enum class SettingsSubTab { SERVER, LIMITER, SYSTEM }
 
     private val runtimeListener: () -> Unit = {
         refreshLiveUi()
@@ -99,24 +99,26 @@ class MainActivity : AppCompatActivity() {
             onJumpMain = { inst -> jumpToInstance(inst) },
             onConfigure = { inst -> showConfigureDialog(inst) },
             onToggleAutoTapLive = { inst, enabled -> toggleAutoTapLive(inst, enabled) },
+            onOpenIntervalDialog = { inst ->
+                AutoTapIntervalDialog.show(this, repository, inst.id) { refreshLiveUi() }
+            },
             onRotateInstance = { inst -> rotateInstance(inst) },
-            onOpenZoom = { inst -> openZoomPopup(inst) },
+            onOpenFullControl = { inst -> openFullControl(inst) },
             onFocusInstance = { inst ->
                 focusedInstanceId = inst.id
                 switchViewMode(LiveViewMode.FOCUS)
             },
             onTestTap = { inst ->
                 InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_TEST_TAP_ONE, inst.id)
-                Toast.makeText(this, "Tes Tap + Jump dikirim ke ${inst.accountLabel}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Tes ketukan dikirim ke ${inst.accountLabel}", Toast.LENGTH_SHORT).show()
             },
-            onTapRecorded = { inst, tapPoint ->
+            onTapMoved = { inst, tapPoint ->
                 repository.updateInstance(inst.id) { cur ->
                     cur.copy(tapPoints = listOf(tapPoint))
                 }
-                refreshLiveUi()
                 Toast.makeText(
                     this,
-                    "${inst.accountLabel}: Tap diset di ${(tapPoint.xRatio * 100).toInt()}%, ${(tapPoint.yRatio * 100).toInt()}%",
+                    "Titik Auto-Tap diset (${(tapPoint.xRatio * 100).toInt()}%, ${(tapPoint.yRatio * 100).toInt()}%)",
                     Toast.LENGTH_SHORT
                 ).show()
             },
@@ -136,22 +138,14 @@ class MainActivity : AppCompatActivity() {
 
         UiSwitchStyler.style(
             binding.swGlobalAutoRejoin,
-            binding.swGlobalAutoTap,
-            binding.swGlobalAntiAfkSwipe,
-            binding.swKeepAwake,
-            binding.swFloatingBubble,
-            binding.swFocusBoost,
-            binding.swForceLowGraphicsXml,
             binding.swAutoApplyDisplayTweaks
         )
 
         val initSettings = repository.loadGlobalSettings()
-        applyScreenOrientationMode(initSettings.screenOrientationMode, applyRoot = false)
-        applyOrientationLayoutTweaks()
+        applyScreenOrientationMode(initSettings.screenOrientationMode)
         if (initSettings.autoApplyDisplayTweaks) {
             bgExecutor.execute {
                 if (RootShell.isRootAvailable()) {
-                    RootShell.applyScreenOrientationLock(initSettings.screenOrientationMode)
                     RootShell.applySmallestWidthDp(initSettings.targetSmallestWidthDp)
                 }
             }
@@ -160,7 +154,7 @@ class MainActivity : AppCompatActivity() {
         setupGatewayActions()
         setupViewModeTabs()
         setupTopActions()
-        setupBottomNav()
+        setupMainNavTabs()
         setupClonesTabActions()
         setupSettingsTabActions()
 
@@ -187,7 +181,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        runCatching { activeZoomDialog?.dismiss() }
         stopLiveFramePoller()
         frameScheduler.shutdownNow()
         touchExecutor.shutdownNow()
@@ -198,14 +191,13 @@ class MainActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applyLayoutManager()
-        applyOrientationLayoutTweaks()
+        updateFocusViewportMaxHeight()
         refreshFocusChipsAndAdapter()
     }
 
     // ==================== One-Time Gateway ====================
 
     private fun evaluateInitialGateway() {
-        // Only show Gateway on first setup; once completed, enter dashboard immediately (0ms)
         if (repository.isGatewayCompleted() || instances.any { it.isRunning }) {
             hideGatewayAndStartDashboard()
             return
@@ -238,13 +230,8 @@ class MainActivity : AppCompatActivity() {
             refreshGatewayStatus(forceRootRefresh = true)
         }
 
-        binding.btnGwBatteryFix.setOnClickListener {
-            requestBatteryExemption()
-        }
-
-        binding.btnGwOverlayFix.setOnClickListener {
-            openOverlaySettings()
-        }
+        binding.btnGwBatteryFix.setOnClickListener { requestBatteryExemption() }
+        binding.btnGwOverlayFix.setOnClickListener { openOverlaySettings() }
 
         binding.btnGwEnterApp.setOnClickListener {
             repository.setGatewayCompleted(true)
@@ -260,7 +247,7 @@ class MainActivity : AppCompatActivity() {
         val batteryOk = isIgnoringBatteryOptimizations()
         val overlayOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
 
-        binding.tvGwBatteryStatus.text = if (batteryOk) "OK (Unrestricted)" else "DIBATASI"
+        binding.tvGwBatteryStatus.text = if (batteryOk) "OK (Bebas)" else "DIBATASI"
         binding.tvGwBatteryStatus.setTextColor(
             Color.parseColor(if (batteryOk) "#10B981" else "#F59E0B")
         )
@@ -278,7 +265,7 @@ class MainActivity : AppCompatActivity() {
             }
             val rootOk = RootShell.isRootAvailable(forceRefresh = forceRootRefresh)
             var vdOk = false
-            var vdDetail = "Menunggu akses Root..."
+            var vdDetail = "Menunggu izin Root..."
             if (rootOk) {
                 RootShell.applyMultiInstanceSystemTweaks()
                 val (ok, msg) = DaemonClient.testVirtualDisplayCapability(this)
@@ -291,16 +278,16 @@ class MainActivity : AppCompatActivity() {
                 SessionRuntimeState.daemonConnected = vdOk
 
                 if (rootOk) {
-                    binding.tvGwRootStatus.text = "OK (GRANTED)"
+                    binding.tvGwRootStatus.text = "OK (AKTIF)"
                     binding.tvGwRootStatus.setTextColor(Color.parseColor("#10B981"))
-                    binding.tvGwRootDetail.text = "Akses root aktif dan siap menjalankan daemon."
+                    binding.tvGwRootDetail.text = "Akses root aktif dan siap menjalankan engine Kenshi."
                 } else {
                     binding.tvGwRootStatus.text = "BELUM AKTIF"
                     binding.tvGwRootStatus.setTextColor(Color.parseColor("#EF4444"))
-                    binding.tvGwRootDetail.text = "Buka Settings Redfinger → Root Permission → izinkan Kenshi Multi-Manager, lalu tekan Cek Ulang Persyaratan."
+                    binding.tvGwRootDetail.text = "Buka Settings Redfinger -> Root Permission -> izinkan Kenshi, lalu klik Cek Ulang Syarat."
                 }
 
-                binding.tvGwVdStatus.text = if (vdOk) "READY" else if (rootOk) "FALLBACK" else "WAITING"
+                binding.tvGwVdStatus.text = if (vdOk) "SIAP" else if (rootOk) "FALLBACK" else "MENUNGGU"
                 binding.tvGwVdStatus.setTextColor(
                     Color.parseColor(if (vdOk) "#10B981" else if (rootOk) "#F59E0B" else "#94A3B8")
                 )
@@ -311,7 +298,7 @@ class MainActivity : AppCompatActivity() {
                     Color.parseColor(if (rootOk) "#10B981" else "#334155")
                 )
                 binding.btnGwEnterApp.text = if (rootOk) {
-                    "Mulai Masuk Aplikasi →"
+                    "Masuk ke Aplikasi"
                 } else {
                     "Aktifkan Root Dulu Lalu Cek Ulang"
                 }
@@ -354,18 +341,21 @@ class MainActivity : AppCompatActivity() {
             )
             startActivity(intent)
         }.onFailure {
-            Toast.makeText(this, "Open Android Settings > Display over other apps", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Buka Pengaturan Android > Tampilkan di atas aplikasi lain", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // ==================== Live Frame Streaming ====================
+    // ==================== Ultra-Light On-Demand Live Frame Streaming ====================
 
     private fun startLiveFramePoller() {
         stopLiveFramePoller()
-        val delayMs = if (currentViewMode == LiveViewMode.FOCUS) 140L else 420L
+        if (SessionRuntimeState.ecoPreviewPaused && currentViewMode != LiveViewMode.FOCUS) {
+            return
+        }
+        val delayMs = if (currentViewMode == LiveViewMode.FOCUS) 160L else 1200L
         frameFuture = frameScheduler.scheduleWithFixedDelay({
             runCatching { pollLiveFramesTick() }
-        }, 160L, delayMs, TimeUnit.MILLISECONDS)
+        }, 120L, delayMs, TimeUnit.MILLISECONDS)
     }
 
     private fun stopLiveFramePoller() {
@@ -377,18 +367,22 @@ class MainActivity : AppCompatActivity() {
         if (gatewayVisible || currentNavTab != NavTab.SESSIONS || currentViewMode == LiveViewMode.LIST) {
             return
         }
-        if (activeZoomDialog?.isShowing == true || !SessionRuntimeState.daemonConnected) return
+        if (SessionRuntimeState.ecoPreviewPaused && currentViewMode != LiveViewMode.FOCUS) {
+            return
+        }
+        if (!SessionRuntimeState.daemonConnected) return
 
         val visibleItems = instanceAdapter.getCurrentItems()
         if (visibleItems.isEmpty()) return
 
+        val useThumbnail = currentViewMode != LiveViewMode.FOCUS
         for (idx in visibleItems.indices) {
             val inst = visibleItems[idx]
             if (!inst.isRunning) continue
             val rt = SessionRuntimeState.runtimeById[inst.id] ?: continue
             if (rt.displayId <= 0) continue
 
-            val bmp = DaemonClient.fetchFrame(inst.id) ?: continue
+            val bmp = DaemonClient.fetchFrame(inst.id, thumbnail = useThumbnail) ?: continue
             SessionRuntimeState.runtimeById[inst.id] = rt.copy(
                 latestFrame = bmp,
                 frameWidth = bmp.width,
@@ -401,7 +395,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== View Mode & Focus Selector ====================
+    // ==================== View Mode & Fokus Selector ====================
 
     private fun setupViewModeTabs() {
         binding.tabGrid.setOnClickListener { switchViewMode(LiveViewMode.GRID) }
@@ -468,7 +462,8 @@ class MainActivity : AppCompatActivity() {
                 val chip = TextView(this).apply {
                     text = inst.accountLabel.take(18)
                     textSize = 11f
-                    setPadding((12 * density).toInt(), (5 * density).toInt(), (12 * density).toInt(), (5 * density).toInt())
+                    setSingleLine(true)
+                    setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
                     val lp = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
@@ -506,42 +501,22 @@ class MainActivity : AppCompatActivity() {
             val density = resources.displayMetrics.density
             val rvH = binding.rvInstances.height
             if (rvH > 0) {
-                val reservedPx = (104 * density).toInt()
+                val reservedPx = (128 * density).toInt()
                 val avail = (rvH - reservedPx).coerceIn((130 * density).toInt(), (360 * density).toInt())
                 instanceAdapter.setFocusPreviewMaxHeight(avail)
             }
         }
     }
 
-    private fun applyOrientationLayoutTweaks() {
-        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        binding.cardTelemetry.visibility = if (isLandscape) View.GONE else View.VISIBLE
-        if (currentViewMode == LiveViewMode.FOCUS) {
-            updateFocusViewportMaxHeight()
-        }
-    }
-
-    private fun applyScreenOrientationMode(mode: Int, applyRoot: Boolean) {
+    private fun applyScreenOrientationMode(mode: Int) {
         requestedOrientation = when (mode) {
             2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
-        binding.btnScreenRotateLock.text = when (mode) {
-            2 -> "📱 Horiz"
-            1 -> "📱 Vert"
-            else -> "📱 Auto"
-        }
-        if (applyRoot) {
-            bgExecutor.execute {
-                if (RootShell.isRootAvailable()) {
-                    RootShell.applyScreenOrientationLock(mode)
-                }
-            }
-        }
     }
 
-    // ==================== Top Actions & Deterministic Total Exit ====================
+    // ==================== Top Actions & Exit ====================
 
     private fun setupTopActions() {
         binding.btnAddInstance.setOnClickListener { showConfigureDialog(null) }
@@ -550,50 +525,51 @@ class MainActivity : AppCompatActivity() {
             scanInstalledClones(autoImportIfEmpty = false)
         }
 
-        binding.btnScreenRotateLock.setOnClickListener {
-            val s = repository.loadGlobalSettings()
-            val nextMode = when (s.screenOrientationMode) {
-                2 -> 1
-                1 -> 0
-                else -> 2
+        binding.btnEcoPreview.setOnClickListener {
+            val nextEco = !SessionRuntimeState.ecoPreviewPaused
+            SessionRuntimeState.ecoPreviewPaused = nextEco
+            updateEcoPreviewButtonStyle()
+            startLiveFramePoller()
+            refreshLiveUi()
+            val msg = if (nextEco) {
+                "Mode Hemat Layar AKTIF (preview Grid berhenti, game tetap jalan 100%)"
+            } else {
+                "Mode Hemat Layar MATI (live preview aktif kembali)"
             }
-            repository.saveGlobalSettings(s.copy(screenOrientationMode = nextMode))
-            applyScreenOrientationMode(nextMode, applyRoot = true)
-            val label = when (nextMode) {
-                2 -> "Lock Horizontal Aktif"
-                1 -> "Lock Vertical Aktif"
-                else -> "Sensor Auto Aktif"
-            }
-            Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
+        updateEcoPreviewButtonStyle()
 
         binding.btnStartAll.setOnClickListener {
             if (instances.isEmpty()) {
-                Toast.makeText(this, "Tambahkan atau Import APK clone dulu", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Tambahkan atau import APK Roblox dulu", Toast.LENGTH_SHORT).show()
                 switchNavTab(NavTab.CLONES)
                 return@setOnClickListener
             }
             if (instances.size == 1) {
                 InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_START_ALL)
-                Toast.makeText(this, "Starting instance...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Menjalankan akun...", Toast.LENGTH_SHORT).show()
             } else {
                 showSelectiveStartDialog()
             }
         }
 
-        binding.btnRejoinAll.setOnClickListener {
-            InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_REJOIN_ALL)
-            Toast.makeText(this, "Rejoining active instances...", Toast.LENGTH_SHORT).show()
-        }
-
         binding.btnStopAll.setOnClickListener {
             InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_STOP_ALL)
-            Toast.makeText(this, "Stopping all instances...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Menghentikan semua akun...", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnExitApp.setOnClickListener {
             showExitDialog()
         }
+    }
+
+    private fun updateEcoPreviewButtonStyle() {
+        val active = SessionRuntimeState.ecoPreviewPaused
+        binding.btnEcoPreview.text = if (active) "Hemat Layar: AKTIF" else "Hemat Layar: MATI"
+        binding.btnEcoPreview.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (active) "#0F766E" else "#1E293B")
+        )
     }
 
     private fun showSelectiveStartDialog() {
@@ -606,25 +582,25 @@ class MainActivity : AppCompatActivity() {
         val checked = BooleanArray(currentList.size) { true }
 
         AlertDialog.Builder(this)
-            .setTitle("Pilih Instance untuk Start")
+            .setTitle("Pilih Akun yang Mau Dijalankan")
             .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                 checked[which] = isChecked
             }
-            .setPositiveButton("▶ Start Terpilih") { _, _ ->
+            .setPositiveButton("Jalankan Terpilih") { _, _ ->
                 val chosenIds = ArrayList<String>()
                 for (i in currentList.indices) {
                     if (checked[i]) chosenIds.add(currentList[i].id)
                 }
                 if (chosenIds.isEmpty()) {
-                    Toast.makeText(this, "Tidak ada instance yang dipilih", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Pilih minimal 1 akun", Toast.LENGTH_SHORT).show()
                 } else {
                     InstanceMonitorService.sendStartSelected(this, chosenIds)
-                    Toast.makeText(this, "Starting ${chosenIds.size} selected instance(s)...", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Menjalankan ${chosenIds.size} akun bergantian...", Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNeutralButton("▶ Start Semua") { _, _ ->
+            .setNeutralButton("Jalankan Semua") { _, _ ->
                 InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_START_ALL)
-                Toast.makeText(this, "Starting all instances sequentially...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Menjalankan semua akun bergantian...", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Batal", null)
             .show()
@@ -632,12 +608,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun showExitDialog() {
         AlertDialog.Builder(this)
-            .setTitle("Tutup Aplikasi Total")
-            .setMessage("Pilih cara menutup Kenshi Multi-Manager agar proses background langsung berhenti:")
-            .setPositiveButton("Stop Semua Roblox & Tutup Total") { _, _ ->
+            .setTitle("Keluar dari Kenshi")
+            .setMessage("Pilih cara menutup aplikasi supaya tidak ada proses yang tertinggal:")
+            .setPositiveButton("Hentikan Semua Roblox & Keluar") { _, _ ->
                 executeFullExit(stopInstances = true)
             }
-            .setNeutralButton("Tutup Manager Saja") { _, _ ->
+            .setNeutralButton("Tutup Aplikasi Saja") { _, _ ->
                 executeFullExit(stopInstances = false)
             }
             .setNegativeButton("Batal", null)
@@ -645,18 +621,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun executeFullExit(stopInstances: Boolean) {
-        runCatching { activeZoomDialog?.dismiss() }
         stopLiveFramePoller()
         frameScheduler.shutdownNow()
         touchExecutor.shutdownNow()
         bgExecutor.shutdownNow()
-        Toast.makeText(this, "Menutup aplikasi secara total...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Menutup Kenshi...", Toast.LENGTH_SHORT).show()
         FullShutdownHelper.shutdownAndExit(this, stopInstances)
     }
 
-    // ==================== Bottom Nav & Tabs ====================
+    // ==================== Top Navigation Tabs ====================
 
-    private fun setupBottomNav() {
+    private fun setupMainNavTabs() {
         binding.navSessions.setOnClickListener { switchNavTab(NavTab.SESSIONS) }
         binding.navClones.setOnClickListener {
             switchNavTab(NavTab.CLONES)
@@ -674,12 +649,6 @@ class MainActivity : AppCompatActivity() {
         binding.layoutTabSessions.visibility = if (tab == NavTab.SESSIONS) View.VISIBLE else View.GONE
         binding.layoutTabClones.visibility = if (tab == NavTab.CLONES) View.VISIBLE else View.GONE
         binding.layoutTabSettings.visibility = if (tab == NavTab.SETTINGS) View.VISIBLE else View.GONE
-
-        binding.tvHeaderTitle.text = when (tab) {
-            NavTab.SESSIONS -> "Kenshi • Sessions"
-            NavTab.CLONES -> "Kenshi • Clones"
-            NavTab.SETTINGS -> "Kenshi • Settings"
-        }
 
         val navItems = listOf(
             NavTab.SESSIONS to binding.navSessions,
@@ -704,16 +673,16 @@ class MainActivity : AppCompatActivity() {
         binding.btnImportAllClones.setOnClickListener {
             val robloxOnly = detectedApps.filter { it.isLikelyRoblox }
             if (robloxOnly.isEmpty()) {
-                Toast.makeText(this, "Tidak ada APK Roblox ditemukan. Tambah manual pakai '+ Add'.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Tidak ada APK Roblox ditemukan. Tambah manual pakai '+ Akun'.", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             val added = importRobloxClones(robloxOnly)
-            Toast.makeText(this, "Imported $added new Roblox clone(s)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "$added APK Roblox berhasil ditambahkan", Toast.LENGTH_SHORT).show()
             switchNavTab(NavTab.SESSIONS)
         }
     }
 
-    // ==================== Shared Performance & RAM Limit Helper ====================
+    // ==================== Touch-Safe Profile + CPU/RAM Helpers (Zero Spinners) ====================
 
     private fun ramMbToProgress(mb: Int): Int =
         if (mb <= 0) 0 else (((mb - 1024 + 256) / 512) + 1).coerceIn(1, 15)
@@ -722,10 +691,13 @@ class MainActivity : AppCompatActivity() {
         if (progress <= 0) 0 else (1024 + (progress - 1) * 512).coerceIn(1024, 8192)
 
     private fun formatRamMb(mb: Int): String =
-        if (mb <= 0) "OFF (Unlimited)" else String.format(Locale.US, "%.1f GB (%d MB)", mb / 1024f, mb)
+        if (mb <= 0) "Tanpa Limit" else String.format(Locale.US, "%.1f GB (%d MB)", mb / 1024f, mb)
 
-    private fun bindSyncedPerformanceControls(
-        spProfile: Spinner,
+    private fun bindTouchSafeProfileControls(
+        btnSaver: Button,
+        btnBalanced: Button,
+        btnPerf: Button,
+        btnOff: Button,
         sbCpuCap: SeekBar,
         tvCpuValue: TextView,
         sbRamLimit: SeekBar,
@@ -733,79 +705,79 @@ class MainActivity : AppCompatActivity() {
         initialProfile: PerformanceProfile,
         initialCpuCap: Int,
         initialRamMb: Int,
-        labelPrefix: String
+        onStateChanged: (PerformanceProfile, Int, Int) -> Unit
     ) {
-        val profiles = PerformanceProfile.values()
-        spProfile.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            profiles.map {
-                when (it) {
-                    PerformanceProfile.OFF -> "Off (Unlimited • 100% CPU & RAM)"
-                    PerformanceProfile.CUSTOM -> "Custom (Atur Slider CPU & RAM)"
-                    else -> "${it.label} (${it.defaultCpuCapPercent}% CPU • ${String.format(Locale.US, "%.1f", it.defaultRamLimitMb / 1024f)} GB RAM)"
-                }
-            }
-        )
-
         sbCpuCap.max = 90
         sbRamLimit.max = 15
+        var selectedProfile = initialProfile
         var updating = false
 
-        fun updateLabels(profile: PerformanceProfile, cpuCap: Int, ramMb: Int) {
-            tvCpuValue.text = when (profile) {
-                PerformanceProfile.OFF -> "${labelPrefix}CPU Limit: OFF (100%)"
-                PerformanceProfile.CUSTOM -> "${labelPrefix}CPU Limit: $cpuCap% (Custom)"
-                else -> "${labelPrefix}CPU Limit: $cpuCap% (${profile.label})"
-            }
-            tvRamValue.text = when (profile) {
-                PerformanceProfile.OFF -> "${labelPrefix}RAM Limit: OFF (Unlimited)"
-                PerformanceProfile.CUSTOM -> "${labelPrefix}RAM Limit: ${formatRamMb(ramMb)} (Custom)"
-                else -> "${labelPrefix}RAM Limit: ${formatRamMb(ramMb)} (${profile.label})"
+        fun styleProfileButtons(profile: PerformanceProfile) {
+            val activeBg = Color.parseColor("#4F46E5")
+            val idleBg = Color.parseColor("#1E293B")
+            val map = listOf(
+                PerformanceProfile.ULTRA_SAVER to btnSaver,
+                PerformanceProfile.BALANCED to btnBalanced,
+                PerformanceProfile.PERFORMANCE to btnPerf,
+                PerformanceProfile.OFF to btnOff
+            )
+            for ((p, b) in map) {
+                val active = p == profile
+                b.backgroundTintList = ColorStateList.valueOf(if (active) activeBg else idleBg)
+                b.setTextColor(if (active) Color.WHITE else Color.parseColor("#E2E8F0"))
             }
         }
 
-        spProfile.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                if (updating) return
-                updating = true
-                val chosen = profiles[pos.coerceIn(0, profiles.lastIndex)]
-                when (chosen) {
-                    PerformanceProfile.OFF -> {
-                        sbCpuCap.progress = 90
-                        sbCpuCap.isEnabled = false
-                        sbRamLimit.progress = 0
-                        sbRamLimit.isEnabled = false
-                        updateLabels(chosen, 100, 0)
-                    }
-                    PerformanceProfile.CUSTOM -> {
-                        sbCpuCap.isEnabled = true
-                        sbRamLimit.isEnabled = true
-                        val c = (sbCpuCap.progress + 10).coerceIn(10, 100)
-                        val r = progressToRamMb(sbRamLimit.progress)
-                        updateLabels(chosen, c, r)
-                    }
-                    else -> {
-                        sbCpuCap.isEnabled = true
-                        sbRamLimit.isEnabled = true
-                        sbCpuCap.progress = (chosen.defaultCpuCapPercent - 10).coerceIn(0, 90)
-                        sbRamLimit.progress = ramMbToProgress(chosen.defaultRamLimitMb)
-                        updateLabels(chosen, chosen.defaultCpuCapPercent, chosen.defaultRamLimitMb)
-                    }
-                }
-                updating = false
+        fun updateLabelsAndNotify(profile: PerformanceProfile, cpuCap: Int, ramMb: Int) {
+            tvCpuValue.text = when (profile) {
+                PerformanceProfile.OFF -> "Batas CPU: Tanpa Limit (100%)"
+                PerformanceProfile.CUSTOM -> "Batas CPU: $cpuCap% (Kustom)"
+                else -> "Batas CPU: $cpuCap% (${profile.label})"
             }
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            tvRamValue.text = when (profile) {
+                PerformanceProfile.OFF -> "Batas RAM: Tanpa Limit"
+                PerformanceProfile.CUSTOM -> "Batas RAM: ${formatRamMb(ramMb)} (Kustom)"
+                else -> "Batas RAM: ${formatRamMb(ramMb)} (${profile.label})"
+            }
+            styleProfileButtons(profile)
+            onStateChanged(profile, cpuCap, ramMb)
         }
+
+        fun selectPreset(profile: PerformanceProfile) {
+            updating = true
+            selectedProfile = profile
+            when (profile) {
+                PerformanceProfile.OFF -> {
+                    sbCpuCap.progress = 90
+                    sbCpuCap.isEnabled = false
+                    sbRamLimit.progress = 0
+                    sbRamLimit.isEnabled = false
+                    updateLabelsAndNotify(profile, 100, 0)
+                }
+                else -> {
+                    sbCpuCap.isEnabled = true
+                    sbRamLimit.isEnabled = true
+                    sbCpuCap.progress = (profile.defaultCpuCapPercent - 10).coerceIn(0, 90)
+                    sbRamLimit.progress = ramMbToProgress(profile.defaultRamLimitMb)
+                    updateLabelsAndNotify(profile, profile.defaultCpuCapPercent, profile.defaultRamLimitMb)
+                }
+            }
+            updating = false
+        }
+
+        btnSaver.setOnClickListener { selectPreset(PerformanceProfile.ULTRA_SAVER) }
+        btnBalanced.setOnClickListener { selectPreset(PerformanceProfile.BALANCED) }
+        btnPerf.setOnClickListener { selectPreset(PerformanceProfile.PERFORMANCE) }
+        btnOff.setOnClickListener { selectPreset(PerformanceProfile.OFF) }
 
         sbCpuCap.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (updating || !fromUser) return
                 updating = true
+                selectedProfile = PerformanceProfile.CUSTOM
                 val c = (progress + 10).coerceIn(10, 100)
                 val r = progressToRamMb(sbRamLimit.progress)
-                spProfile.setSelection(PerformanceProfile.CUSTOM.ordinal)
-                updateLabels(PerformanceProfile.CUSTOM, c, r)
+                updateLabelsAndNotify(selectedProfile, c, r)
                 updating = false
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
@@ -816,10 +788,10 @@ class MainActivity : AppCompatActivity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (updating || !fromUser) return
                 updating = true
+                selectedProfile = PerformanceProfile.CUSTOM
                 val c = (sbCpuCap.progress + 10).coerceIn(10, 100)
                 val r = progressToRamMb(progress)
-                spProfile.setSelection(PerformanceProfile.CUSTOM.ordinal)
-                updateLabels(PerformanceProfile.CUSTOM, c, r)
+                updateLabelsAndNotify(selectedProfile, c, r)
                 updating = false
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
@@ -827,53 +799,99 @@ class MainActivity : AppCompatActivity() {
         })
 
         updating = true
-        spProfile.setSelection(initialProfile.ordinal)
         val effCpu = if (initialProfile == PerformanceProfile.OFF) 100 else initialCpuCap
         val effRam = if (initialProfile == PerformanceProfile.OFF) 0 else initialRamMb
         sbCpuCap.progress = (effCpu - 10).coerceIn(0, 90)
         sbCpuCap.isEnabled = initialProfile != PerformanceProfile.OFF
         sbRamLimit.progress = ramMbToProgress(effRam)
         sbRamLimit.isEnabled = initialProfile != PerformanceProfile.OFF
-        updateLabels(initialProfile, effCpu, effRam)
+        updateLabelsAndNotify(initialProfile, effCpu, effRam)
         updating = false
     }
 
-    // ==================== Global Settings Tab ====================
+    private fun styleChoiceGroup(pairs: List<Pair<Int, Button>>, selectedValue: Int) {
+        val activeBg = Color.parseColor("#4F46E5")
+        val idleBg = Color.parseColor("#1E293B")
+        for ((valId, btn) in pairs) {
+            val active = valId == selectedValue
+            btn.backgroundTintList = ColorStateList.valueOf(if (active) activeBg else idleBg)
+            btn.setTextColor(if (active) Color.WHITE else Color.parseColor("#E2E8F0"))
+        }
+    }
+
+    // ==================== Tabbed Global Settings ====================
 
     private fun setupSettingsTabActions() {
-        val scheduleLabels = listOf("Scheduled Refresh: Off", "Scheduled Refresh: 60 min", "Scheduled Refresh: 120 min", "Scheduled Refresh: 240 min")
-        val scheduleValues = listOf(0, 60, 120, 240)
-        binding.spGlobalScheduledRejoin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, scheduleLabels)
+        binding.tabSetServer.setOnClickListener { switchSettingsSubTab(SettingsSubTab.SERVER) }
+        binding.tabSetLimiter.setOnClickListener { switchSettingsSubTab(SettingsSubTab.LIMITER) }
+        binding.tabSetSystem.setOnClickListener { switchSettingsSubTab(SettingsSubTab.SYSTEM) }
+        switchSettingsSubTab(SettingsSubTab.SERVER)
 
         loadSettingsIntoUi()
 
-        binding.btnApplyGlobalToAllInstances.setOnClickListener {
-            val settings = captureGlobalSettingsFromUi(scheduleValues)
-            repository.saveGlobalSettings(settings)
+        val schedPairs = listOf(
+            0 to binding.btnSchedOff,
+            60 to binding.btnSched60,
+            120 to binding.btnSched120,
+            240 to binding.btnSched240
+        )
+        for ((minVal, btn) in schedPairs) {
+            btn.setOnClickListener {
+                val cur = repository.loadGlobalSettings().copy(globalScheduledRejoinMin = minVal)
+                repository.saveGlobalSettings(cur)
+                styleChoiceGroup(schedPairs, minVal)
+            }
+        }
+
+        val staggerPairs = listOf(
+            5 to binding.btnStagger5,
+            10 to binding.btnStagger10,
+            20 to binding.btnStagger20
+        )
+        for ((secVal, btn) in staggerPairs) {
+            btn.setOnClickListener {
+                val cur = repository.loadGlobalSettings().copy(staggerDelaySec = secVal)
+                repository.saveGlobalSettings(cur)
+                styleChoiceGroup(staggerPairs, secVal)
+            }
+        }
+
+        binding.btnApplyServerToAll.setOnClickListener {
+            val saved = repository.loadGlobalSettings()
+            val newLink = binding.etGlobalTargetLink.text.toString().trim()
+            val newRejoin = binding.swGlobalAutoRejoin.isChecked
+            val nextGlobal = saved.copy(
+                defaultTargetLink = newLink,
+                globalAutoRejoin = newRejoin
+            )
+            repository.saveGlobalSettings(nextGlobal)
 
             val updated = repository.loadInstances().map { cur ->
                 cur.copy(
-                    placeIdOrLink = settings.defaultTargetLink,
-                    performanceProfile = settings.globalProfile,
-                    cpuCapPercent = settings.globalCpuCapPercent,
-                    ramLimitMb = settings.globalRamLimitMb,
-                    autoRejoin = settings.globalAutoRejoin,
-                    scheduledRejoinMinutes = settings.globalScheduledRejoinMin,
-                    autoTapEnabled = settings.globalAutoTap,
-                    tapIntervalSec = settings.globalTapIntervalSec,
-                    antiAfkJumpSwipe = settings.globalAntiAfkSwipe
+                    placeIdOrLink = newLink,
+                    autoRejoin = newRejoin,
+                    scheduledRejoinMinutes = nextGlobal.globalScheduledRejoinMin
                 )
             }
             repository.saveInstances(updated)
             instances = updated.toMutableList()
             refreshFocusChipsAndAdapter()
-            Toast.makeText(this, "Applied global settings to ${updated.size} instances!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Server & Rejoin diterapkan ke ${updated.size} akun!", Toast.LENGTH_SHORT).show()
         }
 
-        binding.btnSaveGlobalSettings.setOnClickListener {
-            val settings = captureGlobalSettingsFromUi(scheduleValues)
-            repository.saveGlobalSettings(settings)
-            Toast.makeText(this, "Global settings saved", Toast.LENGTH_SHORT).show()
+        binding.btnApplyLimiterToAll.setOnClickListener {
+            val s = repository.loadGlobalSettings()
+            val updated = repository.loadInstances().map { cur ->
+                cur.copy(
+                    performanceProfile = s.globalProfile,
+                    cpuCapPercent = s.globalCpuCapPercent,
+                    ramLimitMb = s.globalRamLimitMb
+                )
+            }
+            repository.saveInstances(updated)
+            instances = updated.toMutableList()
+            refreshFocusChipsAndAdapter()
+            Toast.makeText(this, "Limiter diterapkan ke ${updated.size} akun!", Toast.LENGTH_SHORT).show()
         }
 
         fun applyDpiTarget(targetDp: Int, isReset: Boolean = false) {
@@ -895,21 +913,42 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        fun applyOriFromSettings(mode: Int) {
+        fun applyOriSetting(mode: Int) {
             val cur = repository.loadGlobalSettings()
             repository.saveGlobalSettings(cur.copy(screenOrientationMode = mode))
-            applyScreenOrientationMode(mode, applyRoot = true)
+            applyScreenOrientationMode(mode)
             updateDisplayTweaksLabels(mode, cur.targetSmallestWidthDp)
         }
 
-        binding.btnOriLandscape.setOnClickListener { applyOriFromSettings(2) }
-        binding.btnOriPortrait.setOnClickListener { applyOriFromSettings(1) }
-        binding.btnOriAuto.setOnClickListener { applyOriFromSettings(0) }
         binding.btnDpi540.setOnClickListener { applyDpiTarget(540) }
         binding.btnDpi560.setOnClickListener { applyDpiTarget(560) }
         binding.btnDpi360.setOnClickListener { applyDpiTarget(360, isReset = true) }
+        binding.btnOriAuto.setOnClickListener { applyOriSetting(0) }
+        binding.btnOriLandscape.setOnClickListener { applyOriSetting(2) }
+        binding.btnOriPortrait.setOnClickListener { applyOriSetting(1) }
 
-        binding.btnOverlaySettings.setOnClickListener { openOverlaySettings() }
+        binding.swAutoApplyDisplayTweaks.setOnCheckedChangeListener { _, isChecked ->
+            val cur = repository.loadGlobalSettings()
+            repository.saveGlobalSettings(cur.copy(autoApplyDisplayTweaks = isChecked))
+        }
+
+        binding.btnPatchLowGfxAll.setOnClickListener {
+            val pkgs = repository.loadInstances().map { it.packageName }.distinct()
+            if (pkgs.isEmpty()) {
+                Toast.makeText(this, "Belum ada akun Roblox", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            bgExecutor.execute {
+                if (RootShell.isRootAvailable()) {
+                    for (pkg in pkgs) {
+                        RootShell.patchLowGraphicsXml(pkg)
+                    }
+                    runOnUiThread {
+                        Toast.makeText(this, "Grafik XML diturunkan untuk ${pkgs.size} APK", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
 
         binding.btnOpenGateway.setOnClickListener {
             showGatewayOverlay()
@@ -917,7 +956,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnTestRoot.setOnClickListener {
-            binding.tvRootDiagResult.text = "Testing root (su) & UID-1000 VirtualDisplay..."
+            binding.tvRootDiagResult.text = "Mengecek akses Root & Engine..."
             bgExecutor.execute {
                 val rootOk = RootShell.isRootAvailable(forceRefresh = true)
                 val (vdOk, vdMsg) = if (rootOk) {
@@ -926,9 +965,9 @@ class MainActivity : AppCompatActivity() {
                     false to "Root belum aktif"
                 }
                 val msg = if (rootOk) {
-                    "Root: GRANTED (uid=0) | $vdMsg"
+                    "Root: AKTIF (uid=0) | $vdMsg"
                 } else {
-                    "Root: DENIED — Aktifkan izin Root di pengaturan Redfinger."
+                    "Root: DITOLAK — Aktifkan izin Root di pengaturan Redfinger."
                 }
                 runOnUiThread {
                     SessionRuntimeState.rootAvailable = rootOk
@@ -940,86 +979,101 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun captureGlobalSettingsFromUi(scheduleValues: List<Int>): com.kenshi.multimanager.model.GlobalSettings {
-        val currentSaved = repository.loadGlobalSettings()
-        val profiles = PerformanceProfile.values()
-        val chosenProfile = profiles[binding.spGlobalProfile.selectedItemPosition.coerceIn(0, profiles.lastIndex)]
-        val cpu = if (chosenProfile == PerformanceProfile.OFF) 100 else (binding.sbGlobalCpuCap.progress + 10).coerceIn(10, 100)
-        val ram = if (chosenProfile == PerformanceProfile.OFF) 0 else progressToRamMb(binding.sbGlobalRamLimit.progress)
-        val schedMin = scheduleValues[binding.spGlobalScheduledRejoin.selectedItemPosition.coerceIn(0, scheduleValues.lastIndex)]
-        val tapSec = binding.etGlobalTapIntervalSec.text.toString().toIntOrNull()?.coerceIn(1, 900) ?: 180
-        val stagger = binding.etStaggerDelaySec.text.toString().toIntOrNull()?.coerceIn(3, 60) ?: 10
+    private fun switchSettingsSubTab(sub: SettingsSubTab) {
+        currentSettingsSubTab = sub
+        binding.panelSetServer.visibility = if (sub == SettingsSubTab.SERVER) View.VISIBLE else View.GONE
+        binding.panelSetLimiter.visibility = if (sub == SettingsSubTab.LIMITER) View.VISIBLE else View.GONE
+        binding.panelSetSystem.visibility = if (sub == SettingsSubTab.SYSTEM) View.VISIBLE else View.GONE
 
-        return com.kenshi.multimanager.model.GlobalSettings(
-            staggerDelaySec = stagger,
-            keepScreenAwake = binding.swKeepAwake.isChecked,
-            defaultTargetLink = binding.etGlobalTargetLink.text.toString().trim(),
-            showFloatingBubble = binding.swFloatingBubble.isChecked,
-            globalProfile = chosenProfile,
-            globalCpuCapPercent = cpu,
-            globalRamLimitMb = ram,
-            globalAutoRejoin = binding.swGlobalAutoRejoin.isChecked,
-            globalScheduledRejoinMin = schedMin,
-            globalAutoTap = binding.swGlobalAutoTap.isChecked,
-            globalTapIntervalSec = tapSec,
-            globalAntiAfkSwipe = binding.swGlobalAntiAfkSwipe.isChecked,
-            screenOrientationMode = currentSaved.screenOrientationMode,
-            targetSmallestWidthDp = currentSaved.targetSmallestWidthDp,
-            autoApplyDisplayTweaks = binding.swAutoApplyDisplayTweaks.isChecked,
-            focusBoostEnabled = binding.swFocusBoost.isChecked,
-            forceLowGraphicsXml = binding.swForceLowGraphicsXml.isChecked
+        val pairs = listOf(
+            SettingsSubTab.SERVER to binding.tabSetServer,
+            SettingsSubTab.LIMITER to binding.tabSetLimiter,
+            SettingsSubTab.SYSTEM to binding.tabSetSystem
         )
+        for ((s, tv) in pairs) {
+            if (s == sub) {
+                tv.setBackgroundResource(R.drawable.bg_pill_active)
+                tv.setTextColor(Color.WHITE)
+            } else {
+                tv.background = null
+                tv.setTextColor(Color.parseColor("#94A3B8"))
+            }
+        }
     }
 
     private fun updateDisplayTweaksLabels(oriMode: Int, swDp: Int) {
         val oriLabel = when (oriMode) {
-            2 -> "Lock Horizontal"
-            1 -> "Lock Vertical"
-            else -> "Auto Sensor"
+            2 -> "Kunci Miring"
+            1 -> "Kunci Tegak"
+            else -> "Otomatis"
         }
-        binding.tvDisplayTweaksStatus.text = "Aktif: $oriLabel • Target Smallest Width: ${swDp}dp"
+        binding.tvDisplayTweaksStatus.text = "Layar: $oriLabel • DPI Target: ${swDp}dp"
 
-        val activeBg = Color.parseColor("#0F766E")
-        val inactiveBg = Color.parseColor("#1E293B")
-        binding.btnOriLandscape.backgroundTintList = ColorStateList.valueOf(if (oriMode == 2) activeBg else inactiveBg)
-        binding.btnOriPortrait.backgroundTintList = ColorStateList.valueOf(if (oriMode == 1) activeBg else inactiveBg)
-        binding.btnOriAuto.backgroundTintList = ColorStateList.valueOf(if (oriMode == 0) activeBg else inactiveBg)
-
-        val dpiActive = Color.parseColor("#4F46E5")
-        binding.btnDpi540.backgroundTintList = ColorStateList.valueOf(if (swDp == 540) dpiActive else inactiveBg)
-        binding.btnDpi560.backgroundTintList = ColorStateList.valueOf(if (swDp == 560) dpiActive else inactiveBg)
-        binding.btnDpi360.backgroundTintList = ColorStateList.valueOf(if (swDp == 360) Color.parseColor("#0F766E") else Color.parseColor("#334155"))
+        styleChoiceGroup(
+            listOf(
+                0 to binding.btnOriAuto,
+                2 to binding.btnOriLandscape,
+                1 to binding.btnOriPortrait
+            ),
+            oriMode
+        )
+        styleChoiceGroup(
+            listOf(
+                540 to binding.btnDpi540,
+                560 to binding.btnDpi560,
+                360 to binding.btnDpi360
+            ),
+            swDp
+        )
     }
 
     private fun loadSettingsIntoUi() {
         val s = repository.loadGlobalSettings()
         binding.etGlobalTargetLink.setText(s.defaultTargetLink)
-        binding.etStaggerDelaySec.setText(s.staggerDelaySec.toString())
-        binding.swKeepAwake.isChecked = s.keepScreenAwake
-        binding.swFloatingBubble.isChecked = s.showFloatingBubble
         binding.swGlobalAutoRejoin.isChecked = s.globalAutoRejoin
-        binding.swGlobalAutoTap.isChecked = s.globalAutoTap
-        binding.etGlobalTapIntervalSec.setText(s.globalTapIntervalSec.toString())
-        binding.swGlobalAntiAfkSwipe.isChecked = s.globalAntiAfkSwipe
-        binding.swFocusBoost.isChecked = s.focusBoostEnabled
-        binding.swForceLowGraphicsXml.isChecked = s.forceLowGraphicsXml
         binding.swAutoApplyDisplayTweaks.isChecked = s.autoApplyDisplayTweaks
+
+        styleChoiceGroup(
+            listOf(
+                0 to binding.btnSchedOff,
+                60 to binding.btnSched60,
+                120 to binding.btnSched120,
+                240 to binding.btnSched240
+            ),
+            s.globalScheduledRejoinMin
+        )
+        styleChoiceGroup(
+            listOf(
+                5 to binding.btnStagger5,
+                10 to binding.btnStagger10,
+                20 to binding.btnStagger20
+            ),
+            s.staggerDelaySec
+        )
         updateDisplayTweaksLabels(s.screenOrientationMode, s.targetSmallestWidthDp)
 
-        val scheduleValues = listOf(0, 60, 120, 240)
-        binding.spGlobalScheduledRejoin.setSelection(scheduleValues.indexOf(s.globalScheduledRejoinMin).coerceAtLeast(0))
-
-        bindSyncedPerformanceControls(
-            spProfile = binding.spGlobalProfile,
+        bindTouchSafeProfileControls(
+            btnSaver = binding.btnProfSaver,
+            btnBalanced = binding.btnProfBalanced,
+            btnPerf = binding.btnProfPerf,
+            btnOff = binding.btnProfOff,
             sbCpuCap = binding.sbGlobalCpuCap,
             tvCpuValue = binding.tvGlobalCpuValue,
             sbRamLimit = binding.sbGlobalRamLimit,
             tvRamValue = binding.tvGlobalRamValue,
             initialProfile = s.globalProfile,
             initialCpuCap = s.globalCpuCapPercent,
-            initialRamMb = s.globalRamLimitMb,
-            labelPrefix = "Global "
-        )
+            initialRamMb = s.globalRamLimitMb
+        ) { profile, cpu, ram ->
+            val cur = repository.loadGlobalSettings()
+            repository.saveGlobalSettings(
+                cur.copy(
+                    globalProfile = profile,
+                    globalCpuCapPercent = cpu,
+                    globalRamLimitMb = ram
+                )
+            )
+        }
     }
 
     // ==================== Clones & Instance Actions ====================
@@ -1031,12 +1085,12 @@ class MainActivity : AppCompatActivity() {
                 detectedApps = scanned
                 cloneAdapter.updateData(scanned)
                 val robloxCount = scanned.count { it.isLikelyRoblox }
-                binding.tvClonesSummary.text = "Found $robloxCount Roblox APK(s) • ${scanned.size} user apps"
+                binding.tvClonesSummary.text = "Ditemukan $robloxCount APK Roblox • ${scanned.size} app"
 
                 if (autoImportIfEmpty && robloxCount > 0) {
                     val added = importRobloxClones(scanned.filter { it.isLikelyRoblox })
                     if (added > 0) {
-                        Toast.makeText(this, "Auto-imported $added Roblox APK(s)", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Otomatis menambahkan $added APK Roblox", Toast.LENGTH_SHORT).show()
                     }
                 }
                 refreshLiveUi()
@@ -1055,14 +1109,14 @@ class MainActivity : AppCompatActivity() {
             current.add(
                 InstanceConfig(
                     id = "inst_${UUID.randomUUID().toString().take(8)}",
-                    accountLabel = "Instance $idx (${app.appLabel})",
+                    accountLabel = "Akun $idx (${app.appLabel})",
                     packageName = app.packageName,
                     placeIdOrLink = s.defaultTargetLink,
                     autoRejoin = s.globalAutoRejoin,
                     scheduledRejoinMinutes = s.globalScheduledRejoinMin,
-                    autoTapEnabled = s.globalAutoTap,
+                    autoTapEnabled = false,
                     tapIntervalSec = s.globalTapIntervalSec,
-                    antiAfkJumpSwipe = s.globalAntiAfkSwipe,
+                    antiAfkJumpSwipe = false,
                     cpuCapPercent = s.globalCpuCapPercent,
                     ramLimitMb = s.globalRamLimitMb,
                     performanceProfile = s.globalProfile
@@ -1084,14 +1138,14 @@ class MainActivity : AppCompatActivity() {
         val s = repository.loadGlobalSettings()
         val item = InstanceConfig(
             id = "inst_${UUID.randomUUID().toString().take(8)}",
-            accountLabel = "Instance $idx (${app.appLabel})",
+            accountLabel = "Akun $idx (${app.appLabel})",
             packageName = app.packageName,
             placeIdOrLink = s.defaultTargetLink,
             autoRejoin = s.globalAutoRejoin,
             scheduledRejoinMinutes = s.globalScheduledRejoinMin,
-            autoTapEnabled = s.globalAutoTap,
+            autoTapEnabled = false,
             tapIntervalSec = s.globalTapIntervalSec,
-            antiAfkJumpSwipe = s.globalAntiAfkSwipe,
+            antiAfkJumpSwipe = false,
             cpuCapPercent = s.globalCpuCapPercent,
             ramLimitMb = s.globalRamLimitMb,
             performanceProfile = s.globalProfile
@@ -1101,7 +1155,7 @@ class MainActivity : AppCompatActivity() {
         instances = current
         refreshLiveUi()
         switchNavTab(NavTab.SESSIONS)
-        Toast.makeText(this, "Added ${app.packageName}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Ditambahkan ${app.packageName}", Toast.LENGTH_SHORT).show()
     }
 
     private fun toggleInstanceRun(target: InstanceConfig) {
@@ -1115,7 +1169,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun triggerRejoin(target: InstanceConfig) {
         InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_REJOIN_ONE, target.id)
-        Toast.makeText(this, "Rejoining ${target.accountLabel}...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Rejoin ${target.accountLabel}...", Toast.LENGTH_SHORT).show()
     }
 
     private fun jumpToInstance(target: InstanceConfig) {
@@ -1130,7 +1184,7 @@ class MainActivity : AppCompatActivity() {
         refreshLiveUi()
         Toast.makeText(
             this,
-            "${target.accountLabel}: Auto-Tap ${if (enabled) "ON" else "OFF"}",
+            if (enabled) "Auto-Tap AKTIF! Geser lingkaran biru ke tombol game." else "Auto-Tap MATI.",
             Toast.LENGTH_SHORT
         ).show()
     }
@@ -1139,16 +1193,11 @@ class MainActivity : AppCompatActivity() {
         InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_ROTATE_ONE, target.id)
     }
 
-    private fun openZoomPopup(target: InstanceConfig) {
-        runCatching { activeZoomDialog?.dismiss() }
-        val dialog = FocusZoomDialog(
-            context = this,
-            instanceId = target.id,
-            repository = repository,
-            onTapToggled = { refreshLiveUi() }
-        )
-        activeZoomDialog = dialog
-        dialog.show()
+    private fun openFullControl(target: InstanceConfig) {
+        val intent = Intent(this, FullControlActivity::class.java).apply {
+            putExtra(FullControlActivity.EXTRA_INSTANCE_ID, target.id)
+        }
+        startActivity(intent)
     }
 
     private fun forwardFocusTouch(
@@ -1174,33 +1223,16 @@ class MainActivity : AppCompatActivity() {
             inst.isRunning && SessionRuntimeState.runtimeById[inst.id]?.state == InstanceState.IN_GAME
         }
         val activeCount = instances.count { it.isRunning }
-        val rootTag = if (SessionRuntimeState.rootAvailable) "ROOT OK" else "NO ROOT"
-        val daemonTag = if (SessionRuntimeState.daemonConnected) "LIVE OK" else "FALLBACK"
+        val rootOkTag = if (SessionRuntimeState.rootAvailable) "ROOT OK" else "NO ROOT"
 
-        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        binding.tvHeaderSubtitle.text = if (isLandscape) {
-            String.format(
-                Locale.US,
-                "● %d/%d in game • RAM %.1f/%.1fG • CPU %d%% • %s",
-                inGameCount,
-                activeCount,
-                tel.ramUsedGb,
-                tel.ramTotalGb,
-                tel.totalCpuPercent,
-                rootTag
-            )
-        } else {
-            "● $inGameCount/$activeCount in game • $rootTag • $daemonTag"
-        }
-        binding.tvRamStats.text = String.format(
-            Locale.US,
-            "%.1f GB of %.1f GB • %d%%",
-            tel.ramUsedGb,
-            tel.ramTotalGb,
-            tel.ramPercent
+        binding.tvHeaderBadge.text = "$inGameCount/$activeCount Aktif • $rootOkTag"
+        binding.tvHeaderBadge.setTextColor(
+            Color.parseColor(if (SessionRuntimeState.rootAvailable) "#34D399" else "#F87171")
         )
-        binding.tvCpuStats.text = "${tel.totalCpuPercent}% all instances"
-        binding.gaugeTelemetry.setTelemetry(tel.ramPercent, tel.totalCpuPercent)
+        binding.tvRamMini.text = String.format(Locale.US, "RAM %.1f/%.0fG", tel.ramUsedGb, tel.ramTotalGb)
+        binding.pbRamMini.progress = tel.ramPercent.coerceIn(0, 100)
+        binding.tvCpuMini.text = "CPU ${tel.totalCpuPercent}%"
+        binding.pbCpuMini.progress = tel.totalCpuPercent.coerceIn(0, 100)
 
         binding.layoutEmptySessions.visibility = if (instances.isEmpty()) View.VISIBLE else View.GONE
         binding.rvInstances.visibility = if (instances.isEmpty()) View.GONE else View.VISIBLE
@@ -1208,55 +1240,91 @@ class MainActivity : AppCompatActivity() {
         refreshFocusChipsAndAdapter()
     }
 
-    // ==================== Specific-Instance Configure Dialog ====================
+    // ==================== Specific-Instance Configure Dialog (Zero Spinners) ====================
 
     private fun showConfigureDialog(existing: InstanceConfig?) {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_configure_instance, null)
         val etAccount = dialogView.findViewById<EditText>(R.id.etAccountLabel)
-        val spPackage = dialogView.findViewById<Spinner>(R.id.spPackagePicker)
+        val btnPickPackage = dialogView.findViewById<Button>(R.id.btnPickPackage)
         val etCustomPkg = dialogView.findViewById<EditText>(R.id.etCustomPackage)
         val etTarget = dialogView.findViewById<EditText>(R.id.etPlaceIdOrLink)
         val tvParsedPreview = dialogView.findViewById<TextView>(R.id.tvParsedLinkPreview)
-        val spProfile = dialogView.findViewById<Spinner>(R.id.spPerformanceProfile)
+
+        val btnProfSaver = dialogView.findViewById<Button>(R.id.btnDlgProfSaver)
+        val btnProfBalanced = dialogView.findViewById<Button>(R.id.btnDlgProfBalanced)
+        val btnProfPerf = dialogView.findViewById<Button>(R.id.btnDlgProfPerf)
+        val btnProfOff = dialogView.findViewById<Button>(R.id.btnDlgProfOff)
         val sbCpuCap = dialogView.findViewById<SeekBar>(R.id.sbCpuCap)
         val tvCpuCapValue = dialogView.findViewById<TextView>(R.id.tvCpuCapValue)
         val sbRamLimit = dialogView.findViewById<SeekBar>(R.id.sbRamLimit)
         val tvRamLimitValue = dialogView.findViewById<TextView>(R.id.tvRamLimitValue)
+
         val swAutoRejoin = dialogView.findViewById<SwitchCompat>(R.id.swAutoRejoin)
-        val spScheduled = dialogView.findViewById<Spinner>(R.id.spScheduledRejoin)
-        val swAutoTap = dialogView.findViewById<SwitchCompat>(R.id.swAutoTap)
-        val etTapIntervalSec = dialogView.findViewById<EditText>(R.id.etTapIntervalSec)
-        val swAntiAfkSwipe = dialogView.findViewById<SwitchCompat>(R.id.swAntiAfkSwipe)
-        val btn3s = dialogView.findViewById<Button>(R.id.btnPreset3s)
-        val btn60s = dialogView.findViewById<Button>(R.id.btnPreset60s)
-        val btn180s = dialogView.findViewById<Button>(R.id.btnPreset180s)
-        val tvTapSummary = dialogView.findViewById<TextView>(R.id.tvTapPointsSummary)
-        val btnCopyTapToAll = dialogView.findViewById<Button>(R.id.btnCopyTapToAll)
-        val btnResetTapPoints = dialogView.findViewById<Button>(R.id.btnResetTapPoints)
+        val btnSchedOff = dialogView.findViewById<Button>(R.id.btnDlgSchedOff)
+        val btnSched60 = dialogView.findViewById<Button>(R.id.btnDlgSched60)
+        val btnSched120 = dialogView.findViewById<Button>(R.id.btnDlgSched120)
+        val btnSched240 = dialogView.findViewById<Button>(R.id.btnDlgSched240)
         val etCookieInput = dialogView.findViewById<EditText>(R.id.etCookieInput)
         val btnInjectCookie = dialogView.findViewById<Button>(R.id.btnInjectCookie)
 
-        UiSwitchStyler.style(swAutoRejoin, swAutoTap, swAntiAfkSwipe)
+        UiSwitchStyler.style(swAutoRejoin)
 
-        var workingTapPoints = existing?.tapPoints ?: listOf(TapPoint(0.88f, 0.76f))
-        fun renderTapSummary() {
-            val first = workingTapPoints.firstOrNull() ?: TapPoint(0.88f, 0.76f)
-            tvTapSummary.text = "Tap points: ${workingTapPoints.size} titik (${(first.xRatio * 100).toInt()}%, ${(first.yRatio * 100).toInt()}%)"
+        val pkgList = detectedApps.map { it.packageName }.ifEmpty { listOf("com.roblox.client") }
+        btnPickPackage.setOnClickListener {
+            val arr = pkgList.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Pilih APK Roblox Clone")
+                .setItems(arr) { _, which ->
+                    etCustomPkg.setText(arr[which])
+                }
+                .show()
         }
-        renderTapSummary()
 
-        btnCopyTapToAll.setOnClickListener {
-            val updated = repository.loadInstances().map { cur ->
-                cur.copy(tapPoints = workingTapPoints)
+        etTarget.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val parsed = RobloxLinkParser.parse(s?.toString())
+                tvParsedPreview.text = "Terdeteksi: ${parsed.displaySummary}"
             }
-            repository.saveInstances(updated)
-            Toast.makeText(this, "Titik tap disalin ke ${updated.size} instance", Toast.LENGTH_SHORT).show()
+        })
+
+        val g = repository.loadGlobalSettings()
+        var chosenProfile = existing?.performanceProfile ?: g.globalProfile
+        var chosenCpu = existing?.cpuCapPercent ?: g.globalCpuCapPercent
+        var chosenRam = existing?.ramLimitMb ?: g.globalRamLimitMb
+        var chosenSchedMin = existing?.scheduledRejoinMinutes ?: g.globalScheduledRejoinMin
+
+        bindTouchSafeProfileControls(
+            btnSaver = btnProfSaver,
+            btnBalanced = btnProfBalanced,
+            btnPerf = btnProfPerf,
+            btnOff = btnProfOff,
+            sbCpuCap = sbCpuCap,
+            tvCpuValue = tvCpuCapValue,
+            sbRamLimit = sbRamLimit,
+            tvRamValue = tvRamLimitValue,
+            initialProfile = chosenProfile,
+            initialCpuCap = chosenCpu,
+            initialRamMb = chosenRam
+        ) { p, c, r ->
+            chosenProfile = p
+            chosenCpu = c
+            chosenRam = r
         }
 
-        btnResetTapPoints.setOnClickListener {
-            workingTapPoints = listOf(TapPoint(0.88f, 0.76f))
-            renderTapSummary()
-            Toast.makeText(this, "Tap point direset ke tombol Jump default (88%, 76%)", Toast.LENGTH_SHORT).show()
+        val dlgSchedPairs = listOf(
+            0 to btnSchedOff,
+            60 to btnSched60,
+            120 to btnSched120,
+            240 to btnSched240
+        )
+        styleChoiceGroup(dlgSchedPairs, chosenSchedMin)
+        for ((minVal, btn) in dlgSchedPairs) {
+            btn.setOnClickListener {
+                chosenSchedMin = minVal
+                styleChoiceGroup(dlgSchedPairs, chosenSchedMin)
+            }
         }
 
         btnInjectCookie.setOnClickListener {
@@ -1271,97 +1339,34 @@ class MainActivity : AppCompatActivity() {
             val cb = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             cb.setPrimaryClip(ClipData.newPlainText("ROBLOSECURITY", cleanCookie))
             bgExecutor.execute {
-                val (ok, msg) = RootShell.injectRobloxCookie(targetPkg, cleanCookie)
+                val (_, msg) = RootShell.injectRobloxCookie(targetPkg, cleanCookie)
                 runOnUiThread {
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 }
             }
         }
 
-        val pkgList = detectedApps.map { it.packageName }.ifEmpty { listOf("com.roblox.client") }
-        val pickerOptions = listOf("-- Custom package below --") + pkgList
-        spPackage.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, pickerOptions)
-
-        spPackage.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                if (pos > 0) {
-                    etCustomPkg.setText(pickerOptions[pos])
-                }
-            }
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
-
-        val scheduleLabels = listOf("Off", "Every 60 min", "Every 120 min", "Every 240 min")
-        val scheduleValues = listOf(0, 60, 120, 240)
-        spScheduled.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, scheduleLabels)
-
-        etTarget.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                val parsed = RobloxLinkParser.parse(s?.toString())
-                tvParsedPreview.text = "Detected: ${parsed.displaySummary}"
-            }
-        })
-
-        btn3s.setOnClickListener { etTapIntervalSec.setText("3") }
-        btn60s.setOnClickListener { etTapIntervalSec.setText("60") }
-        btn180s.setOnClickListener { etTapIntervalSec.setText("180") }
-
-        val g = repository.loadGlobalSettings()
-        val initProfile = existing?.performanceProfile ?: g.globalProfile
-        val initCpu = existing?.cpuCapPercent ?: g.globalCpuCapPercent
-        val initRam = existing?.ramLimitMb ?: g.globalRamLimitMb
-
-        bindSyncedPerformanceControls(
-            spProfile = spProfile,
-            sbCpuCap = sbCpuCap,
-            tvCpuValue = tvCpuCapValue,
-            sbRamLimit = sbRamLimit,
-            tvRamValue = tvRamLimitValue,
-            initialProfile = initProfile,
-            initialCpuCap = initCpu,
-            initialRamMb = initRam,
-            labelPrefix = ""
-        )
-
         if (existing != null) {
             etAccount.setText(existing.accountLabel)
             etCustomPkg.setText(existing.packageName)
-            val matchIdx = pickerOptions.indexOf(existing.packageName)
-            if (matchIdx > 0) spPackage.setSelection(matchIdx)
             etTarget.setText(existing.placeIdOrLink)
-            tvParsedPreview.text = "Detected: ${RobloxLinkParser.parse(existing.placeIdOrLink).displaySummary}"
+            tvParsedPreview.text = "Terdeteksi: ${RobloxLinkParser.parse(existing.placeIdOrLink).displaySummary}"
             swAutoRejoin.isChecked = existing.autoRejoin
-            spScheduled.setSelection(scheduleValues.indexOf(existing.scheduledRejoinMinutes).coerceAtLeast(0))
-            swAutoTap.isChecked = existing.autoTapEnabled
-            etTapIntervalSec.setText(existing.tapIntervalSec.toString())
-            swAntiAfkSwipe.isChecked = existing.antiAfkJumpSwipe
         } else {
-            etAccount.setText("Instance ${instances.size + 1}")
+            etAccount.setText("Akun ${instances.size + 1}")
             etCustomPkg.setText(pkgList.firstOrNull() ?: "com.roblox.client")
             etTarget.setText(g.defaultTargetLink)
-            tvParsedPreview.text = "Detected: ${RobloxLinkParser.parse(g.defaultTargetLink).displaySummary}"
+            tvParsedPreview.text = "Terdeteksi: ${RobloxLinkParser.parse(g.defaultTargetLink).displaySummary}"
             swAutoRejoin.isChecked = g.globalAutoRejoin
-            spScheduled.setSelection(scheduleValues.indexOf(g.globalScheduledRejoinMin).coerceAtLeast(0))
-            swAutoTap.isChecked = g.globalAutoTap
-            etTapIntervalSec.setText(g.globalTapIntervalSec.toString())
-            swAntiAfkSwipe.isChecked = g.globalAntiAfkSwipe
         }
 
-        val profiles = PerformanceProfile.values()
         val builder = AlertDialog.Builder(this)
-            .setTitle(if (existing == null) "Add Instance" else "Configure ${existing.accountLabel}")
+            .setTitle(if (existing == null) "Tambah Akun Roblox" else "Atur ${existing.accountLabel}")
             .setView(dialogView)
-            .setPositiveButton("Save") { _, _ ->
-                val label = etAccount.text.toString().trim().ifEmpty { "Instance ${instances.size + 1}" }
+            .setPositiveButton("Simpan") { _, _ ->
+                val label = etAccount.text.toString().trim().ifEmpty { "Akun ${instances.size + 1}" }
                 val pkg = etCustomPkg.text.toString().trim().ifEmpty { "com.roblox.client" }
                 val target = etTarget.text.toString().trim()
-                val chosenProfile = profiles[spProfile.selectedItemPosition.coerceIn(0, profiles.lastIndex)]
-                val cap = if (chosenProfile == PerformanceProfile.OFF) 100 else (sbCpuCap.progress + 10).coerceIn(10, 100)
-                val ramMb = if (chosenProfile == PerformanceProfile.OFF) 0 else progressToRamMb(sbRamLimit.progress)
-                val intervalSec = etTapIntervalSec.text.toString().toIntOrNull()?.coerceIn(1, 900) ?: 180
-                val schedMin = scheduleValues[spScheduled.selectedItemPosition.coerceIn(0, scheduleValues.lastIndex)]
 
                 val updatedItem = InstanceConfig(
                     id = existing?.id ?: "inst_${UUID.randomUUID().toString().take(8)}",
@@ -1370,20 +1375,20 @@ class MainActivity : AppCompatActivity() {
                     robloxUsername = existing?.robloxUsername.orEmpty(),
                     placeIdOrLink = target,
                     autoRejoin = swAutoRejoin.isChecked,
-                    scheduledRejoinMinutes = schedMin,
-                    autoTapEnabled = swAutoTap.isChecked,
-                    tapIntervalSec = intervalSec,
-                    antiAfkJumpSwipe = swAntiAfkSwipe.isChecked,
-                    tapPoints = workingTapPoints,
-                    cpuCapPercent = cap,
-                    ramLimitMb = ramMb,
+                    scheduledRejoinMinutes = chosenSchedMin,
+                    autoTapEnabled = existing?.autoTapEnabled ?: false,
+                    tapIntervalSec = existing?.tapIntervalSec ?: g.globalTapIntervalSec,
+                    antiAfkJumpSwipe = false,
+                    tapPoints = existing?.tapPoints ?: listOf(TapPoint(0.50f, 0.50f)),
+                    cpuCapPercent = chosenCpu,
+                    ramLimitMb = chosenRam,
                     performanceProfile = chosenProfile,
                     orientationMode = existing?.orientationMode ?: 0,
                     isRunning = existing?.isRunning ?: false,
                     virtualDisplayId = existing?.virtualDisplayId ?: -1,
                     rejoinCount = existing?.rejoinCount ?: 0,
                     startedAtEpochMs = existing?.startedAtEpochMs ?: 0L,
-                    statusText = existing?.statusText ?: "Stopped"
+                    statusText = existing?.statusText ?: "Berhenti"
                 )
 
                 val current = repository.loadInstances().toMutableList()
@@ -1396,10 +1401,10 @@ class MainActivity : AppCompatActivity() {
                 repository.saveInstances(current)
                 refreshLiveUi()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Batal", null)
 
         if (existing != null) {
-            builder.setNeutralButton("Delete") { _, _ ->
+            builder.setNeutralButton("Hapus") { _, _ ->
                 if (existing.isRunning) {
                     InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_STOP_ONE, existing.id)
                 }

@@ -11,6 +11,17 @@ import java.util.UUID
 
 object DaemonClient {
 
+    data class ProcScanEntry(
+        val pid: Int,
+        val cpuPercent: Int,
+        val ramMb: Int
+    )
+
+    data class ProcScanSnapshot(
+        val telemetry: TelemetrySnapshot,
+        val byPkg: Map<String, ProcScanEntry>
+    )
+
     private const val PORT = 27183
     private val token: String = UUID.randomUUID().toString().replace("-", "")
     private val startLock = Any()
@@ -107,9 +118,47 @@ object DaemonClient {
         getText("/release?id=${enc(instanceId)}")
     }
 
-    fun fetchFrame(instanceId: String): Bitmap? {
-        val bytes = getBytes("/frame?id=${enc(instanceId)}") ?: return null
-        return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+    fun scanProcesses(packages: List<String>): ProcScanSnapshot? {
+        val pkgCsv = packages.distinct().filter { it.isNotBlank() }.joinToString(",")
+        val resp = getText("/proc_scan?pkgs=${enc(pkgCsv)}", readTimeoutMs = 1500) ?: return null
+        return runCatching {
+            val obj = JSONObject(resp)
+            if (!obj.optBoolean("ok", false)) return null
+            val tel = TelemetrySnapshot(
+                ramUsedGb = obj.optDouble("ramUsedGb", 0.0).toFloat(),
+                ramTotalGb = obj.optDouble("ramTotalGb", 0.0).toFloat(),
+                ramPercent = obj.optInt("ramPct", 0),
+                totalCpuPercent = obj.optInt("cpuPct", 0)
+            )
+            val procsObj = obj.optJSONObject("procs") ?: JSONObject()
+            val map = HashMap<String, ProcScanEntry>()
+            val keys = procsObj.keys()
+            while (keys.hasNext()) {
+                val pkg = keys.next()
+                val pObj = procsObj.optJSONObject(pkg) ?: continue
+                map[pkg] = ProcScanEntry(
+                    pid = pObj.optInt("pid", -1),
+                    cpuPercent = pObj.optInt("cpu", 0),
+                    ramMb = pObj.optInt("ram", 0)
+                )
+            }
+            ProcScanSnapshot(tel, map)
+        }.getOrNull()
+    }
+
+    fun fetchFrame(instanceId: String, thumbnail: Boolean = false): Bitmap? {
+        val q = if (thumbnail) "&thumb=1" else ""
+        val bytes = getBytes("/frame?id=${enc(instanceId)}$q") ?: return null
+        return runCatching {
+            if (thumbnail) {
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            } else {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        }.getOrNull()
     }
 
     fun injectTouch(displayId: Int, action: String, x: Float, y: Float, downTime: Long): Boolean {

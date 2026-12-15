@@ -143,6 +143,10 @@ object RootShell {
     fun getMainPid(packageName: String): Int {
         val safePkg = sanitizeShellArg(packageName)
         if (safePkg.isBlank()) return -1
+        val pidofRes = exec("pidof $safePkg 2>/dev/null || true", timeoutMs = 2000L)
+        val pids = pidofRes.output.trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
+        if (pids.isNotEmpty()) return pids.minOrNull() ?: -1
+
         val cmd = """
             for p in /proc/[0-9]*; do
               c=${'$'}(tr '\0' '\n' < "${'$'}p/cmdline" 2>/dev/null | head -n 1)
@@ -152,13 +156,8 @@ object RootShell {
               fi
             done
         """.trimIndent()
-        val res = exec(cmd, timeoutMs = 3000L)
-        val pid = res.output.lineSequence().firstOrNull()?.trim()?.toIntOrNull()
-        if (pid != null && pid > 0) return pid
-
-        val pidofRes = exec("pidof $safePkg 2>/dev/null || true", timeoutMs = 2500L)
-        val pids = pidofRes.output.trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
-        return pids.minOrNull() ?: -1
+        val res = exec(cmd, timeoutMs = 2500L)
+        return res.output.lineSequence().firstOrNull()?.trim()?.toIntOrNull() ?: -1
     }
 
     fun getAllPids(packageName: String): List<Int> {
@@ -311,6 +310,22 @@ object RootShell {
 
         val launcherRes = exec("monkey -p $safePkg -c android.intent.category.LAUNCHER 1")
         return launcherRes.exitCode == 0
+    }
+
+    fun sendExactTap(displayId: Int, x: Int, y: Int): Boolean {
+        val safeX = x.coerceAtLeast(1)
+        val safeY = y.coerceAtLeast(1)
+        if (displayId > 0) {
+            if (DaemonClient.injectTap(displayId, safeX, safeY)) {
+                return true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val tapRes = exec("input -d $displayId tap $safeX $safeY", timeoutMs = 3500L)
+                return tapRes.exitCode == 0 && !tapRes.output.contains("Error", ignoreCase = true)
+            }
+            return false
+        }
+        return exec("input tap $safeX $safeY", timeoutMs = 3500L).exitCode == 0
     }
 
     fun sendAntiAfkInput(displayId: Int, x: Int, y: Int, withSwipeJitter: Boolean): Boolean {

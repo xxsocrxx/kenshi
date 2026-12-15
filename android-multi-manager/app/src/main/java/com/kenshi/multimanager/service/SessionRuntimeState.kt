@@ -51,6 +51,9 @@ object SessionRuntimeState {
     @Volatile
     var isRecordingTap: Boolean = false
 
+    @Volatile
+    var ecoPreviewPaused: Boolean = false
+
     val runtimeById = ConcurrentHashMap<String, InstanceRuntime>()
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 

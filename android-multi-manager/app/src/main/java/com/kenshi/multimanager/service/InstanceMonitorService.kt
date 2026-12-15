@@ -171,7 +171,7 @@ class InstanceMonitorService : Service() {
             if (!shuttingDown) {
                 runCatching { tickMonitor() }
             }
-        }, 1000L, 2000L, TimeUnit.MILLISECONDS)
+        }, 800L, 3500L, TimeUnit.MILLISECONDS)
     }
 
     private fun computeDimensions(inst: InstanceConfig, portrait: Boolean): Triple<Int, Int, Int> {
@@ -189,7 +189,7 @@ class InstanceMonitorService : Service() {
         val now = System.currentTimeMillis()
         val anyRunning = list.any { it.isRunning }
 
-        if (anyRunning && settings.keepScreenAwake) {
+        if (anyRunning) {
             acquireWakeLock()
         } else {
             releaseWakeLock()
@@ -197,10 +197,17 @@ class InstanceMonitorService : Service() {
 
         val hasRoot = RootShell.isRootAvailable()
         SessionRuntimeState.rootAvailable = hasRoot
-        SessionRuntimeState.telemetry = SystemTelemetry.readSystemSnapshot()
         if (hasRoot && anyRunning && !DaemonClient.ping()) {
             SessionRuntimeState.daemonConnected = DaemonClient.ensureRunning(this)
         }
+
+        val runningPkgs = list.filter { it.isRunning }.map { it.packageName }
+        val procScan = if (hasRoot && SessionRuntimeState.daemonConnected) {
+            DaemonClient.scanProcesses(runningPkgs)
+        } else {
+            null
+        }
+        SessionRuntimeState.telemetry = procScan?.telemetry ?: SystemTelemetry.readSystemSnapshot()
 
         var inGameCount = 0
         val focusedId = SessionRuntimeState.activeFocusedInstanceId
@@ -236,10 +243,17 @@ class InstanceMonitorService : Service() {
                 continue
             }
 
-            val pid = if (hasRoot) RootShell.getMainPid(inst.packageName) else -1
+            val scannedEntry = procScan?.byPkg?.get(inst.packageName)
+            val pid = scannedEntry?.pid ?: if (hasRoot && procScan == null) RootShell.getMainPid(inst.packageName) else -1
             if (pid > 0) {
-                // Read-only log watcher for precise join/teleport/disconnect transitions
-                val logRes = if (hasRoot) RobloxLogWatcher.pollLogEvent(inst.packageName, pid) else com.kenshi.multimanager.root.LogPollResult(LogEventType.NONE)
+                // Read-only log watcher on even ticks or while connecting (~7s interval in steady AFK)
+                val shouldPollLogs = hasRoot && (tickSeq % 2 == 0 || prevRt.state != InstanceState.IN_GAME)
+                val logRes = if (shouldPollLogs) {
+                    RobloxLogWatcher.pollLogEvent(inst.packageName, pid)
+                } else {
+                    com.kenshi.multimanager.root.LogPollResult(LogEventType.NONE)
+                }
+
                 if (logRes.event == LogEventType.DISCONNECTED &&
                     inst.autoRejoin &&
                     (now - prevRt.lastRejoinEpochMs) > 15_000L
@@ -251,14 +265,8 @@ class InstanceMonitorService : Service() {
                     continue
                 }
 
-                val detectedOri = if (hasRoot && tickSeq % 2 == 0) {
-                    RootShell.detectPackageOrientation(inst.packageName)
-                } else {
-                    0
-                }
-
                 var nextTeleportSince = prevRt.teleportingSinceMs
-                var nextLogReason = logRes.reason.ifBlank { prevRt.lastLogReason }
+                val nextLogReason = logRes.reason.ifBlank { prevRt.lastLogReason }
                 val nextState = when (logRes.event) {
                     LogEventType.JOINED_GAME -> {
                         nextTeleportSince = 0L
@@ -284,7 +292,7 @@ class InstanceMonitorService : Service() {
                         else -> {
                             val sinceLaunch = now - prevRt.lastLaunchEpochMs
                             when {
-                                detectedOri == 2 || (prevRt.lastLaunchEpochMs > 0L && sinceLaunch > 25_000L) -> InstanceState.IN_GAME
+                                prevRt.lastLaunchEpochMs > 0L && sinceLaunch > 22_000L -> InstanceState.IN_GAME
                                 prevRt.lastLaunchEpochMs > 0L && sinceLaunch > 4_000L -> InstanceState.JOINING
                                 else -> InstanceState.STARTING
                             }
@@ -296,17 +304,16 @@ class InstanceMonitorService : Service() {
                     inGameCount += 1
                 }
 
-                val procCpu = SystemTelemetry.readProcessCpuPercent(pid)
-                val procRamMb = SystemTelemetry.readProcessRamMb(pid)
+                val procCpu = scannedEntry?.cpuPercent ?: SystemTelemetry.readProcessCpuPercent(pid)
+                val procRamMb = scannedEntry?.ramMb ?: SystemTelemetry.readProcessRamMb(pid)
 
-                // Focus Boost + Startup Priority CPU allocation
+                // Always-on Focus Boost + Startup Priority CPU allocation
                 val isBootingNow = nextState == InstanceState.STARTING ||
                     nextState == InstanceState.JOINING ||
                     nextState == InstanceState.REJOINING ||
                     nextState == InstanceState.TELEPORTING
-                val isFocused = settings.focusBoostEnabled && focusedId == inst.id
-                val shouldThrottleBg = settings.focusBoostEnabled &&
-                    nextState == InstanceState.IN_GAME &&
+                val isFocused = focusedId == inst.id
+                val shouldThrottleBg = nextState == InstanceState.IN_GAME &&
                     !isFocused &&
                     (anyBooting || focusedIsRunning)
 
@@ -317,7 +324,7 @@ class InstanceMonitorService : Service() {
                 }
                 val effectiveCpuCap = when {
                     isBootingNow || isFocused -> 100
-                    shouldThrottleBg -> min(inst.cpuCapPercent, 25)
+                    shouldThrottleBg -> min(inst.cpuCapPercent, 30)
                     else -> inst.cpuCapPercent
                 }
 
@@ -335,9 +342,8 @@ class InstanceMonitorService : Service() {
                     continue
                 }
 
-                // Detect Roblox username once when running if missing
                 var detectedUser = prevRt.detectedUsername.ifBlank { inst.robloxUsername }
-                if (detectedUser.isBlank() && (tickSeq % 3 == 1)) {
+                if (detectedUser.isBlank() && (tickSeq % 4 == 1)) {
                     val foundUser = RootShell.detectRobloxUsername(inst.packageName)
                     if (!foundUser.isNullOrBlank()) {
                         detectedUser = foundUser
@@ -349,12 +355,13 @@ class InstanceMonitorService : Service() {
                 var curW = prevRt.frameWidth
                 var curH = prevRt.frameHeight
                 var curPortrait = prevRt.isPortrait
+                val resolvedTarget = inst.placeIdOrLink.ifBlank { settings.defaultTargetLink }
 
                 if (displayId <= 0 && SessionRuntimeState.daemonConnected) {
                     val targetPortrait = when (inst.orientationMode) {
                         1 -> true
                         2 -> false
-                        else -> (now - prevRt.lastLaunchEpochMs) < 12_000L
+                        else -> resolvedTarget.isBlank()
                     }
                     val (dw, dh, ddpi) = computeDimensions(inst, targetPortrait)
                     displayId = DaemonClient.ensureVirtualDisplay(this, inst.id, dw, dh, ddpi)
@@ -364,16 +371,8 @@ class InstanceMonitorService : Service() {
                         curPortrait = targetPortrait
                         repository.updateInstance(inst.id) { cur -> cur.copy(virtualDisplayId = displayId) }
                     }
-                } else if (displayId > 0 && SessionRuntimeState.daemonConnected) {
-                    val desiredPortrait = when (inst.orientationMode) {
-                        1 -> true
-                        2 -> false
-                        else -> when (detectedOri) {
-                            1 -> true
-                            2 -> false
-                            else -> curPortrait
-                        }
-                    }
+                } else if (displayId > 0 && SessionRuntimeState.daemonConnected && (inst.orientationMode == 1 || inst.orientationMode == 2)) {
+                    val desiredPortrait = inst.orientationMode == 1
                     if (desiredPortrait != curPortrait) {
                         val (rw, rh, rdpi) = computeDimensions(inst, desiredPortrait)
                         if (DaemonClient.resizeVirtualDisplay(inst.id, rw, rh, rdpi)) {
@@ -395,7 +394,7 @@ class InstanceMonitorService : Service() {
                     }
                 }
 
-                // Re-read fresh autoTapEnabled from repository right before tapping so live OFF works immediately
+                // Pure exact target tapper (no jitter, no swipe, no Space jump)
                 val freshConfig = repository.loadInstances().find { it.id == inst.id } ?: inst
                 var nextLastTap = prevRt.lastTapEpochMs
                 var nextLastAutoTap = prevRt.lastAutoTapAtMs
@@ -415,11 +414,9 @@ class InstanceMonitorService : Service() {
                     if (points.isNotEmpty()) {
                         val tp = points[nextTapIndex % points.size]
                         nextTapIndex += 1
-                        val jitterX = Random.nextInt(-5, 6)
-                        val jitterY = Random.nextInt(-5, 6)
-                        val tapX = (tp.xRatio * curW).toInt() + jitterX
-                        val tapY = (tp.yRatio * curH).toInt() + jitterY
-                        val sent = RootShell.sendAntiAfkInput(displayId, tapX, tapY, freshConfig.antiAfkJumpSwipe)
+                        val tapX = (tp.xRatio * curW).toInt()
+                        val tapY = (tp.yRatio * curH).toInt()
+                        val sent = RootShell.sendExactTap(displayId, tapX, tapY)
                         if (sent) {
                             nextTapCount += 1
                             nextLastTap = now
@@ -429,8 +426,12 @@ class InstanceMonitorService : Service() {
                     }
                 }
 
-                val frame = if (prevRt.latestFrame == null && displayId > 0 && SessionRuntimeState.daemonConnected) {
-                    DaemonClient.fetchFrame(inst.id)
+                val frame = if (!SessionRuntimeState.ecoPreviewPaused &&
+                    prevRt.latestFrame == null &&
+                    displayId > 0 &&
+                    SessionRuntimeState.daemonConnected
+                ) {
+                    DaemonClient.fetchFrame(inst.id, thumbnail = true)
                 } else {
                     prevRt.latestFrame
                 }
@@ -737,7 +738,7 @@ class InstanceMonitorService : Service() {
         val h = rt.frameHeight.coerceAtLeast(240)
         val tapX = (tp.xRatio * w).toInt().coerceAtLeast(1)
         val tapY = (tp.yRatio * h).toInt().coerceAtLeast(1)
-        val sent = RootShell.sendAntiAfkInput(displayId, tapX, tapY, inst.antiAfkJumpSwipe)
+        val sent = RootShell.sendExactTap(displayId, tapX, tapY)
         if (sent) {
             val now = System.currentTimeMillis()
             SessionRuntimeState.runtimeById[instanceId] = rt.copy(
@@ -754,7 +755,6 @@ class InstanceMonitorService : Service() {
 
     private fun handleJumpMain(instanceId: String) {
         val inst = repository.loadInstances().find { it.id == instanceId } ?: return
-        val settings = repository.loadGlobalSettings()
 
         if (RootShell.isRootAvailable()) {
             RootShell.launchOnDisplay(
@@ -772,7 +772,7 @@ class InstanceMonitorService : Service() {
             }
         }
 
-        if (settings.showFloatingBubble && canDrawOverlay()) {
+        if (canDrawOverlay()) {
             mainHandler.post {
                 runCatching {
                     startService(Intent(this, FloatingReturnService::class.java))

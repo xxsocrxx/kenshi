@@ -25,7 +25,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Instance 1"
+                android:text="Akun 1"
                 android:textColor="#F8FAFC"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -37,7 +37,7 @@
                 android:layout_marginTop="2dp"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="@user • com.roblox.client • Private Share"
+                android:text="@user • com.roblox.client • Lobby"
                 android:textColor="#94A3B8"
                 android:textSize="10sp" />
         </LinearLayout>
@@ -49,117 +49,103 @@
             android:background="@drawable/bg_badge_green"
             android:paddingHorizontal="7dp"
             android:paddingVertical="2dp"
-            android:text="● Stopped"
+            android:text="Berhenti"
             android:textColor="#94A3B8"
             android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
+    <TextView
+        android:id="@+id/tvListMetrics"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="RAM 0.00/2.0G • CPU 0%/50% • Rejoin ON"
+        android:textColor="#64748B"
+        android:textSize="10sp" />
 
-        <TextView
-            android:id="@+id/tvListMetrics"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="RAM 0.00/2.0G • CPU 0%/50% • Rejoin ON"
-            android:textColor="#64748B"
-            android:textSize="10sp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="4dp"
-            android:text="Auto-Tap"
-            android:textColor="#CBD5E1"
-            android:textSize="10sp" />
-
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/swListAutoTap"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
-    </LinearLayout>
-
-    <LinearLayout
+    <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:orientation="horizontal">
+        android:fillViewport="true"
+        android:scrollbars="none">
 
-        <Button
-            android:id="@+id/btnListStartStop"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:backgroundTint="#4F46E5"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingHorizontal="6dp"
-            android:text="Start"
-            android:textColor="#FFFFFF"
-            android:textSize="10sp" />
-
-        <Button
-            android:id="@+id/btnListRejoin"
+        <LinearLayout
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="#1E293B"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="42dp"
-            android:paddingHorizontal="8dp"
-            android:text="↻"
-            android:textColor="#E2E8F0"
-            android:textSize="12sp" />
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/btnListZoom"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="#1E293B"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="42dp"
-            android:paddingHorizontal="8dp"
-            android:text="🔍"
-            android:textColor="#E2E8F0"
-            android:textSize="11sp" />
+            <Button
+                android:id="@+id/btnListStartStop"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#4F46E5"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="10dp"
+                android:singleLine="true"
+                android:text="Jalankan"
+                android:textColor="#FFFFFF"
+                android:textSize="10sp" />
 
-        <Button
-            android:id="@+id/btnListJump"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="#1E293B"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="42dp"
-            android:paddingHorizontal="8dp"
-            android:text="↗"
-            android:textColor="#E2E8F0"
-            android:textSize="11sp" />
+            <Button
+                android:id="@+id/btnListRejoin"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#1E293B"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="10dp"
+                android:singleLine="true"
+                android:text="Rejoin"
+                android:textColor="#E2E8F0"
+                android:textSize="10sp" />
 
-        <Button
-            android:id="@+id/btnListEdit"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:backgroundTint="#1E293B"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="42dp"
-            android:paddingHorizontal="8dp"
-            android:text="⚙"
-            android:textColor="#E2E8F0"
-            android:textSize="11sp" />
-    </LinearLayout>
+            <Button
+                android:id="@+id/btnListZoom"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#1E293B"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="10dp"
+                android:singleLine="true"
+                android:text="Kontrol"
+                android:textColor="#E2E8F0"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnListJump"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#1E293B"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="10dp"
+                android:singleLine="true"
+                android:text="Buka App"
+                android:textColor="#E2E8F0"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnListEdit"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:backgroundTint="#1E293B"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="10dp"
+                android:singleLine="true"
+                android:text="Atur"
+                android:textColor="#E2E8F0"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
 </LinearLayout>

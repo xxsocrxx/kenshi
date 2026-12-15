@@ -21,6 +21,7 @@ object SystemTelemetry {
 
     private val prevProcSamples = ConcurrentHashMap<Int, ProcCpuSample>()
     private val appliedNiceForPid = ConcurrentHashMap<Int, Int>()
+    private val appliedCpuCapForPid = ConcurrentHashMap<Int, Int>()
     private val appliedMemCgForPid = ConcurrentHashMap<Int, Int>()
     private val lastReclaimEpochForPid = ConcurrentHashMap<Int, Long>()
     private val hardOomStrikeCount = ConcurrentHashMap<Int, Int>()
@@ -85,7 +86,20 @@ object SystemTelemetry {
             RootShell.exec("echo -300 > /proc/$pid/oom_score_adj 2>/dev/null || true", timeoutMs = 2000L)
         }
 
-        DaemonClient.setPidCpuCap(pid, effectiveCpuCap)
+        if (appliedCpuCapForPid[pid] != effectiveCpuCap) {
+            appliedCpuCapForPid[pid] = effectiveCpuCap
+            DaemonClient.setPidCpuCap(pid, effectiveCpuCap)
+            RootShell.exec(
+                if (effectiveCpuCap <= 65) {
+                    "echo $pid > /dev/cpuctl/bg_non_interactive/tasks 2>/dev/null || true; " +
+                        "echo $pid > /dev/stune/background/tasks 2>/dev/null || true"
+                } else {
+                    "echo $pid > /dev/cpuctl/tasks 2>/dev/null || true; " +
+                        "echo $pid > /dev/stune/top-app/tasks 2>/dev/null || true"
+                },
+                timeoutMs = 2000L
+            )
+        }
 
         if (effectiveRamMb in 512..8192) {
             if (appliedMemCgForPid[pid] != effectiveRamMb) {
@@ -141,6 +155,7 @@ object SystemTelemetry {
     fun ensureResumed(pid: Int) {
         if (pid <= 0) return
         appliedNiceForPid.remove(pid)
+        appliedCpuCapForPid.remove(pid)
         appliedMemCgForPid.remove(pid)
         lastReclaimEpochForPid.remove(pid)
         hardOomStrikeCount.remove(pid)

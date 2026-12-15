@@ -23,11 +23,13 @@ object RobloxLogWatcher {
 
     private val lastPidMap = ConcurrentHashMap<String, Int>()
     private val lastLineMap = ConcurrentHashMap<String, String>()
+    private val cachedLogFileMap = ConcurrentHashMap<String, String>()
 
     fun clearPackage(packageName: String) {
         if (packageName.isBlank()) return
         lastPidMap.remove(packageName)
         lastLineMap.remove(packageName)
+        cachedLogFileMap.remove(packageName)
     }
 
     fun pollLogEvent(packageName: String, pid: Int): LogPollResult {
@@ -37,34 +39,47 @@ object RobloxLogWatcher {
         val prevPid = lastPidMap[safePkg]
         if (prevPid != null && prevPid != pid) {
             lastLineMap.remove(safePkg)
+            cachedLogFileMap.remove(safePkg)
         }
         lastPidMap[safePkg] = pid
 
+        val cachedPath = cachedLogFileMap[safePkg].orEmpty().replace("'", "")
         val cmd = """
-            LATEST=""
-            for d in "/data/data/$safePkg/files/appData/logs" "/data/user/0/$safePkg/files/appData/logs"; do
-              if [ -d "${'$'}d" ]; then
-                F=${'$'}(ls -t "${'$'}d"/*.log 2>/dev/null | head -n 1)
-                if [ -n "${'$'}F" ]; then
-                  LATEST="${'$'}F"
-                  break
-                fi
-              fi
-            done
-            if [ -n "${'$'}LATEST" ]; then
-              tail -n 35 "${'$'}LATEST" 2>/dev/null
+            LATEST="$cachedPath"
+            if [ -n "${'$'}LATEST" ] && [ -f "${'$'}LATEST" ]; then
+              echo "__LOGPATH__:${'$'}LATEST"
+              tail -n 30 "${'$'}LATEST" 2>/dev/null
             else
-              logcat -d -t 40 --pid=$pid 2>/dev/null
+              LATEST=""
+              for d in "/data/data/$safePkg/files/appData/logs" "/data/user/0/$safePkg/files/appData/logs"; do
+                if [ -d "${'$'}d" ]; then
+                  F=${'$'}(ls -t "${'$'}d"/*.log 2>/dev/null | head -n 1)
+                  if [ -n "${'$'}F" ]; then
+                    LATEST="${'$'}F"
+                    break
+                  fi
+                fi
+              done
+              if [ -n "${'$'}LATEST" ]; then
+                echo "__LOGPATH__:${'$'}LATEST"
+                tail -n 30 "${'$'}LATEST" 2>/dev/null
+              else
+                logcat -d -t 30 --pid=$pid 2>/dev/null
+              fi
             fi
         """.trimIndent()
 
         val res = RootShell.exec(cmd, timeoutMs = 2500L)
         if (res.output.isBlank()) return LogPollResult(LogEventType.NONE)
 
-        val lines = res.output.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toList()
+        val rawLines = res.output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val firstLine = rawLines.firstOrNull().orEmpty()
+        if (firstLine.startsWith("__LOGPATH__:")) {
+            val discovered = firstLine.removePrefix("__LOGPATH__:").trim()
+            if (discovered.isNotEmpty()) cachedLogFileMap[safePkg] = discovered
+        }
+
+        val lines = if (firstLine.startsWith("__LOGPATH__:")) rawLines.drop(1) else rawLines
 
         for (i in lines.indices.reversed()) {
             val line = lines[i]

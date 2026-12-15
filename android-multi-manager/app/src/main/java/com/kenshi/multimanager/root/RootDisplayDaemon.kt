@@ -26,6 +26,7 @@ import android.view.Surface
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.InetAddress
@@ -33,7 +34,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
 
 /**
  * Root helper daemon launched via `app_process`.
@@ -51,11 +54,23 @@ object RootDisplayDaemon {
         val displayId: Int,
         val virtualDisplay: VirtualDisplay,
         @Volatile var imageReader: ImageReader,
-        @Volatile var lastJpeg: ByteArray? = null
+        @Volatile var lastJpeg: ByteArray? = null,
+        @Volatile var lastFullAtMs: Long = 0L,
+        @Volatile var lastThumbJpeg: ByteArray? = null,
+        @Volatile var lastThumbAtMs: Long = 0L
     )
 
     private val slots = ConcurrentHashMap<String, DisplaySlot>()
     private val throttledPids = ConcurrentHashMap<Int, Int>()
+    private val pidCache = ConcurrentHashMap<String, Int>()
+    private val prevProcTicks = ConcurrentHashMap<Int, Pair<Long, Long>>()
+    private val httpPool = Executors.newFixedThreadPool(4)
+
+    @Volatile
+    private var prevSysTotal: Long = 0L
+
+    @Volatile
+    private var prevSysIdle: Long = 0L
     private var mainHandler: Handler? = null
     private var systemContext: Context? = null
     private var authToken: String = ""
@@ -116,11 +131,11 @@ object RootDisplayDaemon {
     }
 
     private fun runCpuLimiterLoop() {
-        val cycleMs = 80L
+        val cycleMs = 120L
         while (!shuttingDown) {
             try {
                 if (throttledPids.isEmpty()) {
-                    Thread.sleep(150L)
+                    Thread.sleep(200L)
                     continue
                 }
 
@@ -129,7 +144,7 @@ object RootDisplayDaemon {
                 for (entry in snapshot) {
                     val pid = entry.key
                     val cap = entry.value
-                    if (cap in 10..95) {
+                    if (cap in 10..85) {
                         runCatching { Os.kill(pid, OsConstants.SIGCONT) }
                             .onFailure { throttledPids.remove(pid) }
                         if (cap < minCap) minCap = cap
@@ -139,15 +154,15 @@ object RootDisplayDaemon {
                     }
                 }
 
-                if (minCap >= 96) {
+                if (minCap > 85) {
                     Thread.sleep(cycleMs)
                     continue
                 }
 
-                val sorted = snapshot.filter { it.value in 10..95 }.sortedBy { it.value }
+                val sorted = snapshot.filter { it.value in 10..85 }.sortedBy { it.value }
                 var elapsedMs = 0L
                 for (entry in sorted) {
-                    val targetRunMs = ((cycleMs * entry.value) / 100L).coerceIn(10L, cycleMs - 6L)
+                    val targetRunMs = ((cycleMs * entry.value) / 100L).coerceIn(12L, cycleMs - 8L)
                     val waitMs = targetRunMs - elapsedMs
                     if (waitMs > 0L) {
                         Thread.sleep(waitMs)
@@ -156,12 +171,12 @@ object RootDisplayDaemon {
                     runCatching { Os.kill(entry.key, OsConstants.SIGSTOP) }
                 }
 
-                val remainingPause = (cycleMs - elapsedMs).coerceAtLeast(6L)
+                val remainingPause = (cycleMs - elapsedMs).coerceAtLeast(8L)
                 Thread.sleep(remainingPause)
             } catch (_: InterruptedException) {
                 break
             } catch (_: Throwable) {
-                runCatching { Thread.sleep(80L) }
+                runCatching { Thread.sleep(120L) }
             }
         }
     }
@@ -170,9 +185,9 @@ object RootDisplayDaemon {
         val server = ServerSocket(port, 32, InetAddress.getByName("127.0.0.1"))
         while (!shuttingDown) {
             val client = runCatching { server.accept() }.getOrNull() ?: continue
-            Thread {
+            httpPool.execute {
                 handleClient(client)
-            }.start()
+            }
         }
         runCatching { server.close() }
     }
@@ -256,8 +271,9 @@ object RootDisplayDaemon {
 
                 "/frame" -> {
                     val id = query["id"].orEmpty()
+                    val isThumb = query["thumb"] == "1"
                     val slot = slots[id]
-                    val jpeg = captureFrameJpeg(id)
+                    val jpeg = captureFrameJpeg(id, isThumb)
                     if (jpeg != null && slot != null) {
                         val extraHeaders = mapOf(
                             "X-Width" to slot.width.toString(),
@@ -267,6 +283,11 @@ object RootDisplayDaemon {
                     } else {
                         writeJson(s.getOutputStream(), 404, JSONObject().put("ok", false).put("error", "no_frame"))
                     }
+                }
+
+                "/proc_scan" -> {
+                    val pkgs = query["pkgs"].orEmpty()
+                    writeJson(s.getOutputStream(), 200, scanProcessesJson(pkgs))
                 }
 
                 "/touch", "/tap" -> {
@@ -382,6 +403,9 @@ object RootDisplayDaemon {
                 slot.height = h
                 slot.dpi = dpi
                 slot.lastJpeg = null
+                slot.lastFullAtMs = 0L
+                slot.lastThumbJpeg = null
+                slot.lastThumbAtMs = 0L
                 runCatching { oldReader.close() }
                 resultObj.put("ok", true)
                 resultObj.put("displayId", slot.displayId)
@@ -511,12 +535,160 @@ object RootDisplayDaemon {
         runCatching { old.imageReader.close() }
     }
 
-    private fun captureFrameJpeg(id: String): ByteArray? {
+    private fun scanProcessesJson(pkgsCsv: String): JSONObject {
+        val requested = pkgsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        var ramUsedGb = 0.0
+        var ramTotalGb = 0.0
+        var ramPct = 0
+
+        runCatching {
+            val memText = File("/proc/meminfo").readText()
+            var totalKb = 0L
+            var availKb = 0L
+            var freeKb = 0L
+            for (line in memText.lineSequence()) {
+                when {
+                    line.startsWith("MemTotal:") -> totalKb = line.trim().split(Regex("\\s+")).getOrNull(1)?.toLongOrNull() ?: 0L
+                    line.startsWith("MemAvailable:") -> availKb = line.trim().split(Regex("\\s+")).getOrNull(1)?.toLongOrNull() ?: 0L
+                    line.startsWith("MemFree:") -> freeKb = line.trim().split(Regex("\\s+")).getOrNull(1)?.toLongOrNull() ?: 0L
+                }
+            }
+            if (totalKb > 0L) {
+                val effAvail = if (availKb > 0L) availKb else freeKb
+                val usedKb = (totalKb - effAvail).coerceAtLeast(0L)
+                ramUsedGb = usedKb / (1024.0 * 1024.0)
+                ramTotalGb = totalKb / (1024.0 * 1024.0)
+                ramPct = ((usedKb * 100.0) / totalKb.toDouble()).toInt().coerceIn(0, 100)
+            }
+        }
+
+        var sysTotal = 0L
+        var sysCpuPct = 0
+        runCatching {
+            val firstLine = File("/proc/stat").bufferedReader().use { it.readLine() }.orEmpty()
+            if (firstLine.startsWith("cpu ")) {
+                val nums = firstLine.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
+                if (nums.size >= 4) {
+                    sysTotal = nums.sum()
+                    val sysIdle = nums[3] + (nums.getOrNull(4) ?: 0L)
+                    if (prevSysTotal > 0L && sysTotal > prevSysTotal) {
+                        val dt = (sysTotal - prevSysTotal).coerceAtLeast(1L)
+                        val di = (sysIdle - prevSysIdle).coerceAtLeast(0L)
+                        sysCpuPct = (((dt - di).coerceAtLeast(0L) * 100.0) / dt.toDouble()).toInt().coerceIn(0, 100)
+                    }
+                    prevSysTotal = sysTotal
+                    prevSysIdle = sysIdle
+                }
+            }
+        }
+
+        val resolved = HashMap<String, Int>()
+        val missing = HashSet<String>()
+        for (pkg in requested) {
+            val cachedPid = pidCache[pkg]
+            if (cachedPid != null && cachedPid > 0) {
+                val cmd = readProcCmdline(cachedPid)
+                if (cmd == pkg) {
+                    resolved[pkg] = cachedPid
+                    continue
+                }
+            }
+            missing.add(pkg)
+        }
+
+        if (missing.isNotEmpty()) {
+            val procDirs = File("/proc").listFiles()
+            if (procDirs != null) {
+                for (dir in procDirs) {
+                    val pid = dir.name.toIntOrNull() ?: continue
+                    if (pid <= 1) continue
+                    val cmd = readProcCmdline(pid) ?: continue
+                    if (cmd in missing) {
+                        val prev = resolved[cmd]
+                        if (prev == null || pid < prev) {
+                            resolved[cmd] = pid
+                            pidCache[cmd] = pid
+                        }
+                    }
+                }
+            }
+            for (pkg in missing) {
+                if (!resolved.containsKey(pkg)) {
+                    pidCache.remove(pkg)
+                }
+            }
+        }
+
+        val procsJson = JSONObject()
+        for ((pkg, pid) in resolved) {
+            var procCpu = 0
+            if (sysTotal > 0L) {
+                runCatching {
+                    val rawStat = File("/proc/$pid/stat").readText()
+                    val rparen = rawStat.lastIndexOf(')')
+                    if (rparen > 0 && rparen + 2 < rawStat.length) {
+                        val fields = rawStat.substring(rparen + 2).trim().split(Regex("\\s+"))
+                        val utime = fields.getOrNull(11)?.toLongOrNull() ?: 0L
+                        val stime = fields.getOrNull(12)?.toLongOrNull() ?: 0L
+                        val ticks = utime + stime
+                        val prev = prevProcTicks.put(pid, Pair(ticks, sysTotal))
+                        if (prev != null && sysTotal > prev.second) {
+                            val dSys = (sysTotal - prev.second).coerceAtLeast(1L)
+                            val dProc = (ticks - prev.first).coerceAtLeast(0L)
+                            val pct = ((dProc * 100.0) / dSys.toDouble()).toInt().coerceIn(0, 100)
+                            procCpu = if (dProc > 0L && pct == 0) 1 else pct
+                        }
+                    }
+                }
+            }
+            var procRamMb = 0
+            runCatching {
+                val statusText = File("/proc/$pid/status").readText()
+                for (line in statusText.lineSequence()) {
+                    if (line.startsWith("VmRSS:")) {
+                        val kb = line.trim().split(Regex("\\s+")).getOrNull(1)?.toLongOrNull() ?: 0L
+                        procRamMb = (kb / 1024L).toInt()
+                        break
+                    }
+                }
+            }
+            procsJson.put(pkg, JSONObject().put("pid", pid).put("cpu", procCpu).put("ram", procRamMb))
+        }
+
+        return JSONObject()
+            .put("ok", true)
+            .put("ramUsedGb", ramUsedGb)
+            .put("ramTotalGb", ramTotalGb)
+            .put("ramPct", ramPct)
+            .put("cpuPct", sysCpuPct)
+            .put("procs", procsJson)
+    }
+
+    private fun readProcCmdline(pid: Int): String? {
+        return runCatching {
+            val bytes = File("/proc/$pid/cmdline").readBytes()
+            if (bytes.isEmpty()) return null
+            var end = bytes.indexOf(0.toByte())
+            if (end < 0) end = bytes.size
+            String(bytes, 0, end, Charsets.UTF_8).trim()
+        }.getOrNull()
+    }
+
+    private fun captureFrameJpeg(id: String, isThumb: Boolean): ByteArray? {
         val slot = slots[id] ?: return null
+        val now = System.currentTimeMillis()
+        if (isThumb && slot.lastThumbJpeg != null && (now - slot.lastThumbAtMs) < 850L) {
+            return slot.lastThumbJpeg
+        }
+        if (!isThumb && slot.lastJpeg != null && (now - slot.lastFullAtMs) < 110L) {
+            return slot.lastJpeg
+        }
+
         val image = runCatching { slot.imageReader.acquireLatestImage() }.getOrNull()
-            ?: return slot.lastJpeg
+            ?: return if (isThumb) slot.lastThumbJpeg ?: slot.lastJpeg else slot.lastJpeg
         return try {
-            val plane = image.planes.firstOrNull() ?: return slot.lastJpeg
+            val plane = image.planes.firstOrNull()
+                ?: return if (isThumb) slot.lastThumbJpeg ?: slot.lastJpeg else slot.lastJpeg
             val buffer = plane.buffer
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
@@ -532,14 +704,35 @@ object RootDisplayDaemon {
             } else {
                 fullBmp
             }
-            val baos = ByteArrayOutputStream()
-            cropped.compress(Bitmap.CompressFormat.JPEG, 60, baos)
-            cropped.recycle()
-            val bytes = baos.toByteArray()
-            slot.lastJpeg = bytes
-            bytes
+
+            if (isThumb) {
+                val maxSide = max(width, height).coerceAtLeast(1)
+                val outBmp = if (maxSide > 320) {
+                    val scale = 320f / maxSide.toFloat()
+                    val tw = (width * scale).toInt().coerceAtLeast(80)
+                    val th = (height * scale).toInt().coerceAtLeast(80)
+                    Bitmap.createScaledBitmap(cropped, tw, th, false).also { cropped.recycle() }
+                } else {
+                    cropped
+                }
+                val baos = ByteArrayOutputStream()
+                outBmp.compress(Bitmap.CompressFormat.JPEG, 48, baos)
+                outBmp.recycle()
+                val bytes = baos.toByteArray()
+                slot.lastThumbJpeg = bytes
+                slot.lastThumbAtMs = now
+                bytes
+            } else {
+                val baos = ByteArrayOutputStream()
+                cropped.compress(Bitmap.CompressFormat.JPEG, 62, baos)
+                cropped.recycle()
+                val bytes = baos.toByteArray()
+                slot.lastJpeg = bytes
+                slot.lastFullAtMs = now
+                bytes
+            }
         } catch (_: Throwable) {
-            slot.lastJpeg
+            if (isThumb) slot.lastThumbJpeg ?: slot.lastJpeg else slot.lastJpeg
         } finally {
             runCatching { image.close() }
         }

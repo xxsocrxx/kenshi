@@ -44,13 +44,13 @@ class InstanceRepository(context: Context) {
                     val tObj = tapArr.getJSONObject(t)
                     taps.add(
                         TapPoint(
-                            xRatio = tObj.optDouble("xRatio", 0.88).toFloat().coerceIn(0.02f, 0.98f),
-                            yRatio = tObj.optDouble("yRatio", 0.76).toFloat().coerceIn(0.02f, 0.98f)
+                            xRatio = tObj.optDouble("xRatio", 0.50).toFloat().coerceIn(0.02f, 0.98f),
+                            yRatio = tObj.optDouble("yRatio", 0.50).toFloat().coerceIn(0.02f, 0.98f)
                         )
                     )
                 }
                 if (taps.isEmpty()) {
-                    taps.add(TapPoint(0.88f, 0.76f))
+                    taps.add(TapPoint(0.50f, 0.50f))
                 }
                 val profileName = obj.optString("performanceProfile", PerformanceProfile.BALANCED.name)
                 val profile = runCatching { PerformanceProfile.valueOf(profileName) }
@@ -66,9 +66,9 @@ class InstanceRepository(context: Context) {
                         placeIdOrLink = obj.optString("placeIdOrLink", ""),
                         autoRejoin = obj.optBoolean("autoRejoin", true),
                         scheduledRejoinMinutes = obj.optInt("scheduledRejoinMinutes", 0).coerceAtLeast(0),
-                        autoTapEnabled = obj.optBoolean("autoTapEnabled", true),
+                        autoTapEnabled = obj.optBoolean("autoTapEnabled", false),
                         tapIntervalSec = obj.optInt("tapIntervalSec", 180).coerceIn(1, 900),
-                        antiAfkJumpSwipe = obj.optBoolean("antiAfkJumpSwipe", true),
+                        antiAfkJumpSwipe = obj.optBoolean("antiAfkJumpSwipe", false),
                         tapPoints = taps,
                         cpuCapPercent = obj.optInt("cpuCapPercent", profile.defaultCpuCapPercent).coerceIn(10, 100),
                         ramLimitMb = obj.optInt("ramLimitMb", profile.defaultRamLimitMb).coerceIn(0, 8192),
@@ -168,10 +168,10 @@ class InstanceRepository(context: Context) {
                 globalRamLimitMb = obj.optInt("globalRamLimitMb", profile.defaultRamLimitMb).coerceIn(0, 8192),
                 globalAutoRejoin = obj.optBoolean("globalAutoRejoin", true),
                 globalScheduledRejoinMin = obj.optInt("globalScheduledRejoinMin", 0).coerceAtLeast(0),
-                globalAutoTap = obj.optBoolean("globalAutoTap", true),
+                globalAutoTap = obj.optBoolean("globalAutoTap", false),
                 globalTapIntervalSec = obj.optInt("globalTapIntervalSec", 180).coerceIn(1, 900),
-                globalAntiAfkSwipe = obj.optBoolean("globalAntiAfkSwipe", true),
-                screenOrientationMode = obj.optInt("screenOrientationMode", 2).coerceIn(0, 2),
+                globalAntiAfkSwipe = obj.optBoolean("globalAntiAfkSwipe", false),
+                screenOrientationMode = obj.optInt("screenOrientationMode", 0).coerceIn(0, 2),
                 targetSmallestWidthDp = obj.optInt("targetSmallestWidthDp", 540).coerceIn(320, 960),
                 autoApplyDisplayTweaks = obj.optBoolean("autoApplyDisplayTweaks", false),
                 focusBoostEnabled = obj.optBoolean("focusBoostEnabled", true),

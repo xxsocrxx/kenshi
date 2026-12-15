@@ -2,9 +2,9 @@ package com.kenshi.multimanager.model
 
 enum class LiveViewMode(val label: String, val spanCount: Int) {
     GRID("Grid", 2),
-    WALL("Wall", 3),
-    LIST("List", 1),
-    FOCUS("Focus", 1)
+    WALL("Kompak", 3),
+    LIST("Daftar", 1),
+    FOCUS("Fokus", 1)
 }
 
 enum class PerformanceProfile(
@@ -16,11 +16,11 @@ enum class PerformanceProfile(
     val virtualDpi: Int,
     val niceLevel: Int
 ) {
-    OFF("Off (Unlimited)", 100, 0, 854, 480, 160, 0),
-    ULTRA_SAVER("Ultra Saver", 25, 1536, 480, 270, 115, 12),
-    BALANCED("Balanced", 50, 2048, 640, 360, 140, 5),
-    PERFORMANCE("Performance", 80, 3584, 854, 480, 160, 0),
-    CUSTOM("Custom", 50, 2048, 640, 360, 140, 4)
+    OFF("Tanpa Limit", 100, 0, 854, 480, 160, 0),
+    ULTRA_SAVER("Hemat AFK", 25, 1536, 480, 270, 115, 12),
+    BALANCED("Seimbang", 50, 2048, 640, 360, 140, 5),
+    PERFORMANCE("Performa", 80, 3584, 854, 480, 160, 0),
+    CUSTOM("Kustom", 50, 2048, 640, 360, 140, 4)
 }
 
 data class TapPoint(
@@ -48,10 +48,10 @@ data class InstanceConfig(
     val placeIdOrLink: String = "",
     val autoRejoin: Boolean = true,
     val scheduledRejoinMinutes: Int = 0,
-    val autoTapEnabled: Boolean = true,
+    val autoTapEnabled: Boolean = false,
     val tapIntervalSec: Int = 180,
-    val antiAfkJumpSwipe: Boolean = true,
-    val tapPoints: List<TapPoint> = listOf(TapPoint(0.88f, 0.76f)),
+    val antiAfkJumpSwipe: Boolean = false,
+    val tapPoints: List<TapPoint> = listOf(TapPoint(0.50f, 0.50f)),
     val cpuCapPercent: Int = 50,
     val ramLimitMb: Int = 2048,
     val performanceProfile: PerformanceProfile = PerformanceProfile.BALANCED,
@@ -73,10 +73,10 @@ data class GlobalSettings(
     val globalRamLimitMb: Int = 2048,
     val globalAutoRejoin: Boolean = true,
     val globalScheduledRejoinMin: Int = 0,
-    val globalAutoTap: Boolean = true,
+    val globalAutoTap: Boolean = false,
     val globalTapIntervalSec: Int = 180,
-    val globalAntiAfkSwipe: Boolean = true,
-    val screenOrientationMode: Int = 2, // 0 = Auto, 1 = Portrait, 2 = Landscape
+    val globalAntiAfkSwipe: Boolean = false,
+    val screenOrientationMode: Int = 0, // 0 = Otomatis, 1 = Tegak, 2 = Miring
     val targetSmallestWidthDp: Int = 540,
     val autoApplyDisplayTweaks: Boolean = false,
     val focusBoostEnabled: Boolean = true,

@@ -8,7 +8,6 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
 import com.kenshi.multimanager.databinding.ItemInstanceBinding
 import com.kenshi.multimanager.databinding.ItemInstanceListBinding
@@ -30,16 +29,17 @@ class InstanceAdapter(
     private val onJumpMain: (InstanceConfig) -> Unit,
     private val onConfigure: (InstanceConfig) -> Unit,
     private val onToggleAutoTapLive: (InstanceConfig, Boolean) -> Unit,
+    private val onOpenIntervalDialog: (InstanceConfig) -> Unit,
     private val onRotateInstance: (InstanceConfig) -> Unit,
-    private val onOpenZoom: (InstanceConfig) -> Unit,
+    private val onOpenFullControl: (InstanceConfig) -> Unit,
     private val onFocusInstance: (InstanceConfig) -> Unit,
     private val onTestTap: (InstanceConfig) -> Unit,
-    private val onTapRecorded: (InstanceConfig, TapPoint) -> Unit,
+    private val onTapMoved: (InstanceConfig, TapPoint) -> Unit,
     private val onInteractiveTouch: (InstanceConfig, InstanceRuntime, String, Float, Float, Long) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private var focusPreviewMaxHeightPx: Int = 0
-    private var recordingInstanceId: String? = null
+    private val lastPulseSeenMap = HashMap<String, Long>()
 
     fun setFocusPreviewMaxHeight(maxPx: Int) {
         if (focusPreviewMaxHeightPx != maxPx) {
@@ -105,19 +105,27 @@ class InstanceAdapter(
         with(holder.binding) {
             val density = framePreviewContainer.resources.displayMetrics.density
             if (viewMode == LiveViewMode.FOCUS) {
-                val targetMaxH = if (focusPreviewMaxHeightPx > 0) focusPreviewMaxHeightPx else (260 * density).toInt()
+                val targetMaxH = if (focusPreviewMaxHeightPx > 0) focusPreviewMaxHeightPx else (240 * density).toInt()
                 framePreviewContainer.setMaxHeightPx(targetMaxH)
                 layoutGridDetails.visibility = View.VISIBLE
-                scrollFocusControls.visibility = View.VISIBLE
+                layoutFocusControls.visibility = View.VISIBLE
                 holder.itemView.setOnClickListener(null)
 
-                btnFocusStartStop.text = if (item.isRunning) "Stop" else "Start"
+                btnFocusStartStop.text = if (item.isRunning) "Stop" else "Jalankan"
                 btnFocusStartStop.backgroundTintList = ColorStateList.valueOf(
                     Color.parseColor(if (item.isRunning) "#991B1B" else "#4F46E5")
                 )
                 btnFocusStartStop.setOnClickListener { onToggleStart(item) }
+
                 btnFocusRejoin.setOnClickListener { onRejoin(item) }
-                btnFocusToggleTap.text = if (item.autoTapEnabled) "⚡ Tap ON" else "⚡ Tap OFF"
+
+                val portraitNow = rt.isPortrait || rt.frameHeight > rt.frameWidth
+                btnFocusRotate.text = if (portraitNow) "Putar: Tegak" else "Putar: Miring"
+                btnFocusRotate.setOnClickListener { onRotateInstance(item) }
+
+                btnFocusFullControl.setOnClickListener { onOpenFullControl(item) }
+
+                btnFocusToggleTap.text = if (item.autoTapEnabled) "Auto-Tap: AKTIF" else "Auto-Tap: MATI"
                 btnFocusToggleTap.backgroundTintList = ColorStateList.valueOf(
                     Color.parseColor(if (item.autoTapEnabled) "#10B981" else "#475569")
                 )
@@ -125,34 +133,28 @@ class InstanceAdapter(
                     onToggleAutoTapLive(item, !item.autoTapEnabled)
                 }
 
-                val isRec = recordingInstanceId == item.id
-                btnFocusRecTap.text = if (isRec) "Tap Layar!" else "🎯 Rec Tap"
-                btnFocusRecTap.backgroundTintList = ColorStateList.valueOf(
-                    Color.parseColor(if (isRec) "#F59E0B" else "#0F766E")
-                )
-                btnFocusRecTap.setOnClickListener {
-                    val nowRec = recordingInstanceId != item.id
-                    recordingInstanceId = if (nowRec) item.id else null
-                    SessionRuntimeState.isRecordingTap = nowRec
-                    btnFocusRecTap.text = if (nowRec) "Tap Layar!" else "🎯 Rec Tap"
-                    btnFocusRecTap.backgroundTintList = ColorStateList.valueOf(
-                        Color.parseColor(if (nowRec) "#F59E0B" else "#0F766E")
-                    )
-                    if (nowRec) {
-                        Toast.makeText(
-                            it.context,
-                            "Sentuh layar preview untuk set titik Anti-AFK",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                btnFocusTapInterval.text = "Jeda: ${item.tapIntervalSec} dtk"
+                btnFocusTapInterval.setOnClickListener { onOpenIntervalDialog(item) }
+
+                btnFocusTestTap.setOnClickListener {
+                    tapTargetOverlay.triggerTapPulse()
+                    onTestTap(item)
                 }
 
-                btnFocusTestTap.setOnClickListener { onTestTap(item) }
-                btnFocusRotate.setOnClickListener { onRotateInstance(item) }
-                btnFocusZoom.setOnClickListener { onOpenZoom(item) }
+                if (item.autoTapEnabled) {
+                    tapTargetOverlay.visibility = View.VISIBLE
+                    tapTargetOverlay.isTapActive = item.isRunning
+                    tapTargetOverlay.setTarget(item.tapPoints.firstOrNull() ?: TapPoint(0.50f, 0.50f))
+                    tapTargetOverlay.onTargetMoved = { pt -> onTapMoved(item, pt) }
+                } else {
+                    tapTargetOverlay.visibility = View.GONE
+                    tapTargetOverlay.onTargetMoved = null
+                }
             } else {
                 framePreviewContainer.setMaxHeightPx(0)
-                scrollFocusControls.visibility = View.GONE
+                layoutFocusControls.visibility = View.GONE
+                tapTargetOverlay.visibility = View.GONE
+                tapTargetOverlay.onTargetMoved = null
                 layoutGridDetails.visibility = if (viewMode == LiveViewMode.WALL) View.GONE else View.VISIBLE
                 holder.itemView.setOnClickListener { onFocusInstance(item) }
             }
@@ -162,10 +164,10 @@ class InstanceAdapter(
 
             tvFocusTouchHint.visibility =
                 if (viewMode == LiveViewMode.FOCUS && item.isRunning && rt.displayId > 0) View.VISIBLE else View.GONE
-            if (recordingInstanceId == item.id) {
-                tvFocusTouchHint.text = "Mode Rekam: Sentuh titik AFK"
+            tvFocusTouchHint.text = if (item.autoTapEnabled) {
+                "Geser lingkaran biru ke tombol game"
             } else {
-                tvFocusTouchHint.text = "Touch & drag directly"
+                "Sentuh & geser layar game langsung"
             }
 
             if (viewMode == LiveViewMode.FOCUS && item.isRunning) {
@@ -177,19 +179,6 @@ class InstanceAdapter(
                         if (v.width <= 0 || v.height <= 0) return false
                         val rx = (event.x / v.width.toFloat()).coerceIn(0.005f, 0.995f)
                         val ry = (event.y / v.height.toFloat()).coerceIn(0.005f, 0.995f)
-
-                        if (recordingInstanceId == item.id) {
-                            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                                recordingInstanceId = null
-                                SessionRuntimeState.isRecordingTap = false
-                                btnFocusRecTap.text = "🎯 Rec Tap"
-                                btnFocusRecTap.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0F766E"))
-                                tvFocusTouchHint.text = "Touch & drag directly"
-                                onTapRecorded(item, TapPoint(rx, ry))
-                            }
-                            return true
-                        }
-
                         SessionRuntimeState.markUserTouched(item.id)
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
@@ -223,6 +212,19 @@ class InstanceAdapter(
 
     private fun bindCardPreviewOnly(holder: CardViewHolder, item: InstanceConfig, rt: InstanceRuntime) {
         with(holder.binding) {
+            if (SessionRuntimeState.ecoPreviewPaused && viewMode != LiveViewMode.FOCUS) {
+                framePreviewContainer.setAspectRatio(rt.frameWidth, rt.frameHeight)
+                ivLivePreview.setImageDrawable(null)
+                ivLivePreview.visibility = View.GONE
+                tvPreviewFallback.visibility = View.VISIBLE
+                tvPreviewFallback.text = if (item.isRunning) {
+                    "Mode Hemat Layar Aktif\n(${stateLabel(rt.state)} • CPU ${rt.cpuPercent}%)"
+                } else {
+                    "Berhenti"
+                }
+                return
+            }
+
             val bmp = if (item.isRunning) rt.latestFrame else null
             if (bmp != null && !bmp.isRecycled) {
                 framePreviewContainer.setAspectRatio(bmp.width, bmp.height)
@@ -235,9 +237,9 @@ class InstanceAdapter(
                 ivLivePreview.visibility = View.GONE
                 tvPreviewFallback.visibility = View.VISIBLE
                 tvPreviewFallback.text = if (item.isRunning) {
-                    if (rt.displayId > 0) "${rt.statusNote}\n(VD #${rt.displayId})" else rt.statusNote
+                    if (rt.displayId > 0) "${stateLabel(rt.state)} • CPU ${rt.cpuPercent}%" else stateLabel(rt.state)
                 } else {
-                    "Stopped"
+                    "Berhenti"
                 }
             }
         }
@@ -254,9 +256,19 @@ class InstanceAdapter(
                 if (item.isRunning && item.autoTapEnabled) View.VISIBLE else View.GONE
             if (item.isRunning && item.autoTapEnabled) {
                 tvAutoTappingBadge.text = if (rt.nextTapInSec > 0) {
-                    "● TAPPING (#${rt.tapCount} • ${rt.nextTapInSec}s)"
+                    "AUTO TAP (#${rt.tapCount} • ${rt.nextTapInSec}d)"
                 } else {
-                    "● TAPPING (#${rt.tapCount})"
+                    "AUTO TAP (#${rt.tapCount})"
+                }
+            }
+
+            if (viewMode == LiveViewMode.FOCUS && item.autoTapEnabled) {
+                tapTargetOverlay.isTapActive = item.isRunning
+                tapTargetOverlay.setTarget(item.tapPoints.firstOrNull() ?: TapPoint(0.50f, 0.50f))
+                val lastSeen = lastPulseSeenMap[item.id] ?: 0L
+                if (rt.lastAutoTapAtMs > lastSeen) {
+                    lastPulseSeenMap[item.id] = rt.lastAutoTapAtMs
+                    tapTargetOverlay.triggerTapPulse()
                 }
             }
 
@@ -266,19 +278,19 @@ class InstanceAdapter(
                 item.accountLabel
             }
 
-            tvStatePill.text = "● ${effectiveState.label}"
+            tvStatePill.text = stateLabel(effectiveState)
             tvStatePill.setTextColor(stateColor(effectiveState))
 
             if (viewMode != LiveViewMode.WALL) {
                 tvUsernameAndTarget.text = "$userLabel • $targetSummary"
                 val ramGb = rt.ramUsedMb / 1024f
                 val ramCapLabel = if (item.performanceProfile == PerformanceProfile.OFF || item.ramLimitMb <= 0) {
-                    "∞"
+                    "Tanpa Limit"
                 } else {
                     String.format(Locale.US, "%.1fG", item.ramLimitMb / 1024f)
                 }
                 val cpuCapLabel = if (item.performanceProfile == PerformanceProfile.OFF) {
-                    "∞"
+                    "Max"
                 } else {
                     "${item.cpuCapPercent}%"
                 }
@@ -289,7 +301,7 @@ class InstanceAdapter(
                 }
                 tvMetricsLine.text = String.format(
                     Locale.US,
-                    "RAM %.2f/%s • CPU %d%%/%s • Up %dm",
+                    "RAM %.2f/%s • CPU %d%%/%s • %dm",
                     ramGb,
                     ramCapLabel,
                     rt.cpuPercent,
@@ -303,22 +315,22 @@ class InstanceAdapter(
     private fun bindListRow(holder: ListViewHolder, item: InstanceConfig, rt: InstanceRuntime) {
         val targetSummary = RobloxLinkParser.parse(item.placeIdOrLink).displaySummary
         val username = item.robloxUsername.ifBlank { rt.detectedUsername }
-        val userLabel = if (username.isNotBlank()) "@$username" else "not detected"
+        val userLabel = if (username.isNotBlank()) "@$username" else "belum terdeteksi"
         val effectiveState = if (!item.isRunning) InstanceState.STOPPED else rt.state
 
         with(holder.binding) {
             tvListTitle.text = item.accountLabel
             tvListSubtitle.text = "$userLabel • ${item.packageName.substringAfterLast('.')} • $targetSummary"
-            tvListStatePill.text = "● ${effectiveState.label}"
+            tvListStatePill.text = stateLabel(effectiveState)
             tvListStatePill.setTextColor(stateColor(effectiveState))
 
             val ramGb = rt.ramUsedMb / 1024f
             val ramCap = if (item.performanceProfile == PerformanceProfile.OFF || item.ramLimitMb <= 0) {
-                "OFF"
+                "Off"
             } else {
                 String.format(Locale.US, "%.1fG", item.ramLimitMb / 1024f)
             }
-            val cpuCap = if (item.performanceProfile == PerformanceProfile.OFF) "OFF" else "${item.cpuCapPercent}%"
+            val cpuCap = if (item.performanceProfile == PerformanceProfile.OFF) "Off" else "${item.cpuCapPercent}%"
             tvListMetrics.text = String.format(
                 Locale.US,
                 "RAM %.2f/%s • CPU %d%%/%s • Rejoin %s (%d)",
@@ -326,27 +338,32 @@ class InstanceAdapter(
                 ramCap,
                 rt.cpuPercent,
                 cpuCap,
-                if (item.autoRejoin) "ON" else "OFF",
+                if (item.autoRejoin) "Aktif" else "Mati",
                 rt.rejoinCount
             )
 
-            UiSwitchStyler.style(swListAutoTap)
-            swListAutoTap.setOnCheckedChangeListener(null)
-            swListAutoTap.isChecked = item.autoTapEnabled
-            swListAutoTap.setOnCheckedChangeListener { _, isChecked ->
-                onToggleAutoTapLive(item, isChecked)
-            }
-
-            btnListStartStop.text = if (item.isRunning) "Stop" else "Start"
+            btnListStartStop.text = if (item.isRunning) "Stop" else "Jalankan"
             btnListStartStop.backgroundTintList = ColorStateList.valueOf(
                 Color.parseColor(if (item.isRunning) "#991B1B" else "#4F46E5")
             )
             btnListStartStop.setOnClickListener { onToggleStart(item) }
             btnListRejoin.setOnClickListener { onRejoin(item) }
-            btnListZoom.setOnClickListener { onOpenZoom(item) }
+            btnListZoom.setOnClickListener { onOpenFullControl(item) }
             btnListJump.setOnClickListener { onJumpMain(item) }
             btnListEdit.setOnClickListener { onConfigure(item) }
         }
+    }
+
+    private fun stateLabel(state: InstanceState): String = when (state) {
+        InstanceState.STOPPED -> "Berhenti"
+        InstanceState.QUEUED -> "Antre"
+        InstanceState.STARTING -> "Membuka"
+        InstanceState.JOINING -> "Masuk"
+        InstanceState.IN_GAME -> "Di Game"
+        InstanceState.TELEPORTING -> "Teleport"
+        InstanceState.DISCONNECTED -> "Terputus"
+        InstanceState.REJOINING -> "Rejoin"
+        InstanceState.ERROR -> "Error"
     }
 
     private fun stateColor(state: InstanceState): Int = when (state) {
@@ -358,14 +375,9 @@ class InstanceAdapter(
     }
 
     fun updateData(newItems: List<InstanceConfig>, newMode: LiveViewMode = viewMode) {
-        val modeChanged = viewMode != newMode
         items = newItems
         viewMode = newMode
-        if (modeChanged || items.isEmpty()) {
-            notifyDataSetChanged()
-        } else {
-            notifyDataSetChanged()
-        }
+        notifyDataSetChanged()
     }
 
     fun notifyFrameAt(index: Int) {
