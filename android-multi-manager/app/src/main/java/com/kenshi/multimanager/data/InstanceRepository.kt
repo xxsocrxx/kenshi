@@ -62,6 +62,7 @@ class InstanceRepository(context: Context) {
                         accountLabel = obj.optString("accountLabel", "Instance ${i + 1}"),
                         packageName = obj.optString("packageName", "com.roblox.client")
                             .ifBlank { "com.roblox.client" },
+                        userId = obj.optInt("userId", 0).coerceAtLeast(0),
                         robloxUsername = obj.optString("robloxUsername", ""),
                         placeIdOrLink = obj.optString("placeIdOrLink", ""),
                         autoRejoin = obj.optBoolean("autoRejoin", true),
@@ -119,6 +120,7 @@ class InstanceRepository(context: Context) {
             obj.put("id", item.id)
             obj.put("accountLabel", item.accountLabel)
             obj.put("packageName", item.packageName)
+            obj.put("userId", item.userId.coerceAtLeast(0))
             obj.put("robloxUsername", item.robloxUsername)
             obj.put("placeIdOrLink", item.placeIdOrLink)
             obj.put("autoRejoin", item.autoRejoin)

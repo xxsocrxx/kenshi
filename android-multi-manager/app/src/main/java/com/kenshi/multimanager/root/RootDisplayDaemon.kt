@@ -259,7 +259,8 @@ object RootDisplayDaemon {
                     val uri = query["uri"].orEmpty()
                     val fallbackUri = query["fallbackUri"].orEmpty()
                     val displayId = query["displayId"]?.toIntOrNull() ?: 0
-                    val res = launchOnVirtualDisplay(pkg, uri, fallbackUri, displayId)
+                    val userId = query["userId"]?.toIntOrNull() ?: 0
+                    val res = launchOnVirtualDisplay(pkg, uri, fallbackUri, displayId, userId)
                     writeJson(s.getOutputStream(), if (res.optBoolean("ok")) 200 else 500, res)
                 }
 
@@ -432,6 +433,8 @@ object RootDisplayDaemon {
         surface: Surface
     ): VirtualDisplay {
         val flagAttempts = intArrayOf(
+            1 or 8 or (1 shl 6) or (1 shl 7) or (1 shl 8) or (1 shl 9) or (1 shl 10),
+            1 or 8 or (1 shl 6) or (1 shl 7) or (1 shl 8) or (1 shl 10),
             1 or 8 or (1 shl 6) or (1 shl 8) or (1 shl 10),
             1 or 8 or (1 shl 8) or (1 shl 10),
             1 or 8 or (1 shl 6),
@@ -454,10 +457,14 @@ object RootDisplayDaemon {
         pkg: String,
         uriStr: String,
         fallbackUriStr: String,
-        displayId: Int
+        displayId: Int,
+        userId: Int
     ): JSONObject {
         val ctx = systemContext ?: return JSONObject().put("ok", false).put("error", "no_system_ctx")
         if (pkg.isBlank()) return JSONObject().put("ok", false).put("error", "empty_pkg")
+        if (userId > 0 || displayId <= 0) {
+            return JSONObject().put("ok", false).put("error", "use_am_start_user")
+        }
 
         val candidates = mutableListOf<Intent>()
         val pm = ctx.packageManager
@@ -506,6 +513,7 @@ object RootDisplayDaemon {
         for (intent in candidates) {
             intent.addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TASK or
                     Intent.FLAG_ACTIVITY_NO_ANIMATION
             )
@@ -536,7 +544,11 @@ object RootDisplayDaemon {
     }
 
     private fun scanProcessesJson(pkgsCsv: String): JSONObject {
-        val requested = pkgsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val requested = pkgsCsv.split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { if (it.contains(':')) it else "0:$it" }
+            .distinct()
         var ramUsedGb = 0.0
         var ramTotalGb = 0.0
         var ramPct = 0
@@ -584,16 +596,16 @@ object RootDisplayDaemon {
 
         val resolved = HashMap<String, Int>()
         val missing = HashSet<String>()
-        for (pkg in requested) {
-            val cachedPid = pidCache[pkg]
+        for (targetKey in requested) {
+            val cachedPid = pidCache[targetKey]
             if (cachedPid != null && cachedPid > 0) {
-                val cmd = readProcCmdline(cachedPid)
-                if (cmd == pkg) {
-                    resolved[pkg] = cachedPid
+                val cmdKey = readProcKey(cachedPid)
+                if (cmdKey == targetKey) {
+                    resolved[targetKey] = cachedPid
                     continue
                 }
             }
-            missing.add(pkg)
+            missing.add(targetKey)
         }
 
         if (missing.isNotEmpty()) {
@@ -602,19 +614,19 @@ object RootDisplayDaemon {
                 for (dir in procDirs) {
                     val pid = dir.name.toIntOrNull() ?: continue
                     if (pid <= 1) continue
-                    val cmd = readProcCmdline(pid) ?: continue
-                    if (cmd in missing) {
-                        val prev = resolved[cmd]
+                    val cmdKey = readProcKey(pid) ?: continue
+                    if (cmdKey in missing) {
+                        val prev = resolved[cmdKey]
                         if (prev == null || pid < prev) {
-                            resolved[cmd] = pid
-                            pidCache[cmd] = pid
+                            resolved[cmdKey] = pid
+                            pidCache[cmdKey] = pid
                         }
                     }
                 }
             }
-            for (pkg in missing) {
-                if (!resolved.containsKey(pkg)) {
-                    pidCache.remove(pkg)
+            for (targetKey in missing) {
+                if (!resolved.containsKey(targetKey)) {
+                    pidCache.remove(targetKey)
                 }
             }
         }
@@ -662,6 +674,26 @@ object RootDisplayDaemon {
             .put("ramPct", ramPct)
             .put("cpuPct", sysCpuPct)
             .put("procs", procsJson)
+    }
+
+    private fun readProcKey(pid: Int): String? {
+        val cmd = readProcCmdline(pid) ?: return null
+        if (!cmd.contains('.') || cmd.contains(':')) return null
+        val uid = readProcUserId(pid)
+        return "$uid:$cmd"
+    }
+
+    private fun readProcUserId(pid: Int): Int {
+        return runCatching {
+            val text = File("/proc/$pid/status").readText()
+            for (line in text.lineSequence()) {
+                if (line.startsWith("Uid:")) {
+                    val rawUid = line.trim().split(Regex("\\s+")).getOrNull(1)?.toIntOrNull() ?: 0
+                    return (rawUid / 100000).coerceAtLeast(0)
+                }
+            }
+            0
+        }.getOrDefault(0)
     }
 
     private fun readProcCmdline(pid: Int): String? {

@@ -27,7 +27,7 @@ class FloatingReturnService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val pill = TextView(this).apply {
-            text = "⇄ Sessions"
+            text = "Back to Kenshi"
             setTextColor(Color.WHITE)
             textSize = 12f
             setPadding(28, 16, 28, 16)

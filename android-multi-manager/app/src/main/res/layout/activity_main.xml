@@ -8,7 +8,7 @@
     android:paddingTop="8dp"
     android:paddingBottom="8dp">
 
-    <!-- Top Kenshi Command Deck Header (Never wraps vertically at 360dp) -->
+    <!-- Minimalist Structured Top Header (No cluttered progress bars) -->
     <LinearLayout
         android:id="@+id/cardHeader"
         android:layout_width="0dp"
@@ -17,133 +17,76 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="10dp"
-        android:paddingVertical="7dp"
+        android:paddingVertical="6dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
         <ImageView
             android:id="@+id/ivHeaderLogo"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:layout_marginEnd="8dp"
             android:contentDescription="Kenshi Logo"
             android:src="@drawable/ic_kenshi_logo" />
 
-        <LinearLayout
+        <TextView
+            android:id="@+id/tvHeaderTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:text="KENSHI"
+            android:textColor="#F8FAFC"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvHeaderBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_badge_green"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="2dp"
+            android:singleLine="true"
+            android:text="0/0 Active"
+            android:textColor="#34D399"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvHeaderTelemetry"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginHorizontal="8dp"
             android:layout_weight="1"
-            android:orientation="vertical">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tvHeaderTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:singleLine="true"
-                    android:text="KENSHI"
-                    android:textColor="#F8FAFC"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvHeaderBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_badge_green"
-                    android:ellipsize="end"
-                    android:paddingHorizontal="7dp"
-                    android:paddingVertical="2dp"
-                    android:singleLine="true"
-                    android:text="0/0 Aktif"
-                    android:textColor="#34D399"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tvRamMini"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:singleLine="true"
-                    android:text="RAM 0%"
-                    android:textColor="#F59E0B"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <ProgressBar
-                    android:id="@+id/pbRamMini"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="0dp"
-                    android:layout_height="5dp"
-                    android:layout_marginStart="4dp"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:max="100"
-                    android:progress="0"
-                    android:progressBackgroundTint="#1E293B"
-                    android:progressTint="#F59E0B" />
-
-                <TextView
-                    android:id="@+id/tvCpuMini"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:singleLine="true"
-                    android:text="CPU 0%"
-                    android:textColor="#38BDF8"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <ProgressBar
-                    android:id="@+id/pbCpuMini"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="0dp"
-                    android:layout_height="5dp"
-                    android:layout_marginStart="4dp"
-                    android:layout_weight="1"
-                    android:max="100"
-                    android:progress="0"
-                    android:progressBackgroundTint="#1E293B"
-                    android:progressTint="#38BDF8" />
-            </LinearLayout>
-        </LinearLayout>
+            android:ellipsize="end"
+            android:gravity="end"
+            android:singleLine="true"
+            android:text="RAM 0/0G • CPU 0%"
+            android:textColor="#94A3B8"
+            android:textSize="11sp" />
 
         <Button
             android:id="@+id/btnExitApp"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginStart="8dp"
-            android:backgroundTint="#991B1B"
+            android:layout_height="30dp"
+            android:backgroundTint="#1E293B"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minWidth="56dp"
+            android:minWidth="48dp"
             android:paddingHorizontal="10dp"
             android:singleLine="true"
-            android:text="Keluar"
-            android:textColor="#FFFFFF"
+            android:text="Exit"
+            android:textColor="#F87171"
             android:textSize="10sp" />
     </LinearLayout>
 
-    <!-- Top-Docked 3 Main Navigation Tabs (Distinct from Midnight bottom pill!) -->
+    <!-- Top Navigation Bar -->
     <LinearLayout
         android:id="@+id/rowMainTabs"
         android:layout_width="0dp"
-        android:layout_height="36dp"
+        android:layout_height="34dp"
         android:layout_marginTop="6dp"
         android:background="@drawable/bg_pill_segmented"
         android:orientation="horizontal"
@@ -160,7 +103,7 @@
             android:background="@drawable/bg_pill_active"
             android:gravity="center"
             android:singleLine="true"
-            android:text="Layar AFK"
+            android:text="Instances"
             android:textColor="#FFFFFF"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -172,7 +115,7 @@
             android:layout_weight="1"
             android:gravity="center"
             android:singleLine="true"
-            android:text="Daftar APK"
+            android:text="Packages"
             android:textColor="#94A3B8"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -184,13 +127,13 @@
             android:layout_weight="1"
             android:gravity="center"
             android:singleLine="true"
-            android:text="Pengaturan"
+            android:text="Settings"
             android:textColor="#94A3B8"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Tab 1: Layar AFK -->
+    <!-- Tab 1: Instances -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/layoutTabSessions"
         android:layout_width="0dp"
@@ -201,9 +144,9 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/rowMainTabs">
 
-        <!-- Responsive Action Toolbar -->
+        <!-- Unified Single Toolbar Row (View Modes + Global Actions) -->
         <HorizontalScrollView
-            android:id="@+id/scrollSessionActions"
+            android:id="@+id/scrollInstancesToolbar"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:fillViewport="true"
@@ -218,127 +161,127 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:background="@drawable/bg_pill_segmented"
+                    android:orientation="horizontal"
+                    android:padding="2dp">
+
+                    <TextView
+                        android:id="@+id/tabGrid"
+                        android:layout_width="54dp"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_pill_active"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="Grid"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tabWall"
+                        android:layout_width="54dp"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="Wall"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tabList"
+                        android:layout_width="54dp"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="List"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tabFocus"
+                        android:layout_width="56dp"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="Focus"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1"
+                    android:minWidth="8dp" />
+
                 <Button
                     android:id="@+id/btnStartAll"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="4dp"
                     android:backgroundTint="#4F46E5"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
+                    android:minWidth="56dp"
                     android:paddingHorizontal="10dp"
                     android:singleLine="true"
-                    android:text="▶ Jalankan"
+                    android:text="Start"
                     android:textColor="#FFFFFF"
-                    android:textSize="11sp" />
+                    android:textSize="10sp" />
 
                 <Button
                     android:id="@+id/btnStopAll"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="6dp"
-                    android:backgroundTint="#7F1D1D"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="4dp"
+                    android:backgroundTint="#1E293B"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
+                    android:minWidth="50dp"
                     android:paddingHorizontal="10dp"
                     android:singleLine="true"
-                    android:text="■ Stop Semua"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11sp" />
+                    android:text="Stop"
+                    android:textColor="#F87171"
+                    android:textSize="10sp" />
 
                 <Button
                     android:id="@+id/btnEcoPreview"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="4dp"
                     android:backgroundTint="#1E293B"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:paddingHorizontal="10dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="9dp"
                     android:singleLine="true"
-                    android:text="Hemat Layar: MATI"
-                    android:textColor="#E2E8F0"
-                    android:textSize="11sp" />
+                    android:text="Eco: OFF"
+                    android:textColor="#CBD5E1"
+                    android:textSize="10sp" />
 
                 <Button
                     android:id="@+id/btnAddInstance"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:backgroundTint="#0F766E"
+                    android:layout_height="32dp"
+                    android:backgroundTint="#1E293B"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
+                    android:minWidth="50dp"
                     android:paddingHorizontal="10dp"
                     android:singleLine="true"
-                    android:text="+ Akun"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11sp" />
+                    android:text="+ Add"
+                    android:textColor="#38BDF8"
+                    android:textSize="10sp" />
             </LinearLayout>
         </HorizontalScrollView>
 
-        <!-- View Mode Bar -->
-        <LinearLayout
-            android:id="@+id/rowViewSwitcher"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_pill_segmented"
-            android:orientation="horizontal"
-            android:padding="3dp"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/scrollSessionActions">
-
-            <TextView
-                android:id="@+id/tabGrid"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:background="@drawable/bg_pill_active"
-                android:gravity="center"
-                android:singleLine="true"
-                android:text="Grid"
-                android:textColor="#FFFFFF"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tabWall"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:singleLine="true"
-                android:text="Kompak"
-                android:textColor="#94A3B8"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tabList"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:singleLine="true"
-                android:text="Daftar"
-                android:textColor="#94A3B8"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tabFocus"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:singleLine="true"
-                android:text="Fokus"
-                android:textColor="#94A3B8"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Focus Instance Selector Bar -->
+        <!-- Focus Account Selector Bar -->
         <HorizontalScrollView
             android:id="@+id/scrollFocusSelector"
             android:layout_width="0dp"
@@ -348,7 +291,7 @@
             android:visibility="gone"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/rowViewSwitcher">
+            app:layout_constraintTop_toBottomOf="@id/scrollInstancesToolbar">
 
             <LinearLayout
                 android:id="@+id/rowFocusChips"
@@ -373,31 +316,33 @@
             app:layout_constraintTop_toBottomOf="@id/scrollFocusSelector">
 
             <TextView
+                android:id="@+id/tvEmptyTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Belum ada akun Roblox"
+                android:text="No Instances Yet"
                 android:textColor="#F8FAFC"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/tvEmptySubtitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="Scan APK Roblox yang sudah terpasang di Redfinger untuk langsung menambahkan semua akun."
+                android:text="Scan installed Roblox packages or add a virtual slot to start."
                 android:textColor="#94A3B8"
                 android:textSize="12sp" />
 
             <Button
                 android:id="@+id/btnEmptyScanClones"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="36dp"
                 android:layout_marginTop="12dp"
-                android:backgroundTint="#6366F1"
-                android:text="Cari APK Roblox"
+                android:backgroundTint="#4F46E5"
+                android:text="Scan Packages"
                 android:textColor="#FFFFFF"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <androidx.recyclerview.widget.RecyclerView
@@ -412,7 +357,7 @@
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
-    <!-- Tab 2: Daftar APK -->
+    <!-- Tab 2: Packages / Virtual Slots -->
     <LinearLayout
         android:id="@+id/layoutTabClones"
         android:layout_width="0dp"
@@ -438,7 +383,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="APK Roblox Terpasang"
+                android:text="Installed Packages"
                 android:textColor="#F8FAFC"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -446,19 +391,23 @@
             <Button
                 android:id="@+id/btnRescanClones"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
                 android:layout_marginEnd="6dp"
                 android:backgroundTint="#1E293B"
-                android:text="Scan Ulang"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Scan"
                 android:textColor="#E2E8F0"
                 android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btnImportAllClones"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:backgroundTint="#6366F1"
-                android:text="Import Semua"
+                android:layout_height="32dp"
+                android:backgroundTint="#4F46E5"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Import All"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -471,7 +420,7 @@
             android:layout_weight="1" />
     </LinearLayout>
 
-    <!-- Tab 3: Pengaturan (3 Simple Sub-Tabs, ZERO Spinners!) -->
+    <!-- Tab 3: Settings (Clean 3 Sub-Tabs, Zero Spinners) -->
     <LinearLayout
         android:id="@+id/layoutTabSettings"
         android:layout_width="0dp"
@@ -486,10 +435,10 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="34dp"
+            android:layout_height="32dp"
             android:background="@drawable/bg_pill_segmented"
             android:orientation="horizontal"
-            android:padding="3dp">
+            android:padding="2dp">
 
             <TextView
                 android:id="@+id/tabSetServer"
@@ -499,7 +448,7 @@
                 android:background="@drawable/bg_pill_active"
                 android:gravity="center"
                 android:singleLine="true"
-                android:text="Server &amp; Rejoin"
+                android:text="Game"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -523,7 +472,7 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:singleLine="true"
-                android:text="Layar &amp; Sistem"
+                android:text="System"
                 android:textColor="#94A3B8"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -540,7 +489,7 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
-                <!-- Sub-Tab 1: Server & Rejoin -->
+                <!-- Sub-Tab 1: Game -->
                 <LinearLayout
                     android:id="@+id/panelSetServer"
                     android:layout_width="match_parent"
@@ -552,7 +501,7 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Link Private Server / ID Game (Untuk Semua Akun)"
+                        android:text="Server Link"
                         android:textColor="#F8FAFC"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -562,7 +511,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:hint="Tempel link Private Server Roblox atau Place ID"
+                        android:hint="Private Server URL or Place ID"
                         android:inputType="textUri"
                         android:textColor="#F8FAFC"
                         android:textColorHint="#64748B"
@@ -573,15 +522,15 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:text="Masuk Lagi Otomatis Saat Terputus (Auto-Rejoin)"
+                        android:text="Auto-Rejoin"
                         android:textColor="#E2E8F0"
                         android:textSize="12sp" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:text="Restart Berkala (Biar RAM Segar)"
+                        android:layout_marginTop="10dp"
+                        android:text="Auto-Refresh"
                         android:textColor="#CBD5E1"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -595,43 +544,51 @@
                         <Button
                             android:id="@+id/btnSchedOff"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="32dp"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
                             android:backgroundTint="#4F46E5"
-                            android:text="Mati"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Off"
                             android:textColor="#FFFFFF"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnSched60"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="32dp"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="1 Jam"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="1h"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnSched120"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="32dp"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="2 Jam"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="2h"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnSched240"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="32dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="4 Jam"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="4h"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -639,8 +596,8 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:text="Jeda Bukaan Antar Akun"
+                        android:layout_marginTop="10dp"
+                        android:text="Start Delay"
                         android:textColor="#CBD5E1"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -654,32 +611,38 @@
                         <Button
                             android:id="@+id/btnStagger5"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="32dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="5 detik"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="5s"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnStagger10"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="32dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:backgroundTint="#4F46E5"
-                            android:text="10 detik"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="10s"
                             android:textColor="#FFFFFF"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnStagger20"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="32dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="20 detik"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="20s"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -687,15 +650,15 @@
                     <Button
                         android:id="@+id/btnApplyServerToAll"
                         android:layout_width="match_parent"
-                        android:layout_height="40dp"
+                        android:layout_height="38dp"
                         android:layout_marginTop="14dp"
-                        android:backgroundTint="#10B981"
-                        android:text="Simpan &amp; Terapkan ke Semua Akun"
+                        android:backgroundTint="#4F46E5"
+                        android:text="Apply to All"
                         android:textColor="#FFFFFF"
                         android:textSize="12sp" />
                 </LinearLayout>
 
-                <!-- Sub-Tab 2: Limiter (Touch-Safe Profile Buttons, ZERO Spinners!) -->
+                <!-- Sub-Tab 2: Limiter -->
                 <LinearLayout
                     android:id="@+id/panelSetLimiter"
                     android:layout_width="match_parent"
@@ -708,7 +671,7 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Pilih Profil Performa (Bebas Glitch Scroll)"
+                        android:text="Profile"
                         android:textColor="#F8FAFC"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -722,43 +685,51 @@
                         <Button
                             android:id="@+id/btnProfSaver"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="Hemat 25%"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Eco 25%"
                             android:textColor="#E2E8F0"
                             android:textSize="10sp" />
 
                         <Button
                             android:id="@+id/btnProfBalanced"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
                             android:backgroundTint="#4F46E5"
-                            android:text="Seimbang 50%"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Bal 50%"
                             android:textColor="#FFFFFF"
                             android:textSize="10sp" />
 
                         <Button
                             android:id="@+id/btnProfPerf"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="Performa 80%"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="High 80%"
                             android:textColor="#E2E8F0"
                             android:textSize="10sp" />
 
                         <Button
                             android:id="@+id/btnProfOff"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="Tanpa Limit"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Off"
                             android:textColor="#E2E8F0"
                             android:textSize="10sp" />
                     </LinearLayout>
@@ -768,7 +739,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:text="Batas CPU: 50% (Seimbang)"
+                        android:text="CPU Limit: 50%"
                         android:textColor="#38BDF8"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -784,7 +755,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:text="Batas RAM: 2.0 GB (Seimbang)"
+                        android:text="RAM Limit: 2.0 GB"
                         android:textColor="#F59E0B"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -795,26 +766,18 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp" />
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="Akun yang sedang dibuka di Fokus / Kontrol Penuh otomatis mendapat 100% CPU agar mulus."
-                        android:textColor="#94A3B8"
-                        android:textSize="11sp" />
-
                     <Button
                         android:id="@+id/btnApplyLimiterToAll"
                         android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:layout_marginTop="12dp"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="14dp"
                         android:backgroundTint="#4F46E5"
-                        android:text="Terapkan Limiter ke Semua Akun"
+                        android:text="Apply to All"
                         android:textColor="#FFFFFF"
                         android:textSize="12sp" />
                 </LinearLayout>
 
-                <!-- Sub-Tab 3: Layar & Sistem -->
+                <!-- Sub-Tab 3: System -->
                 <LinearLayout
                     android:id="@+id/panelSetSystem"
                     android:layout_width="match_parent"
@@ -827,7 +790,7 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Ukuran Layar (DPI / Smallest Width)"
+                        android:text="Screen DPI"
                         android:textColor="#F8FAFC"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -836,8 +799,8 @@
                         android:id="@+id/tvDisplayTweaksStatus"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="3dp"
-                        android:text="Layar: Otomatis • DPI Target: 540"
+                        android:layout_marginTop="2dp"
+                        android:text="Orientation: Auto • DPI: 540"
                         android:textColor="#38BDF8"
                         android:textSize="11sp" />
 
@@ -850,32 +813,38 @@
                         <Button
                             android:id="@+id/btnDpi540"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:backgroundTint="#4F46E5"
-                            android:text="Lega (540)"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="540"
                             android:textColor="#FFFFFF"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnDpi560"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="Ekstra (560)"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="560"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnDpi360"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_weight="1"
-                            android:backgroundTint="#334155"
-                            android:text="Standar (360)"
+                            android:backgroundTint="#1E293B"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="360 Default"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -885,15 +854,15 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="Terapkan DPI otomatis setiap buka Kenshi"
+                        android:text="Auto-Apply DPI on Launch"
                         android:textColor="#E2E8F0"
                         android:textSize="12sp" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:text="Arah Layar Aplikasi Kenshi"
+                        android:layout_marginTop="10dp"
+                        android:text="Orientation"
                         android:textColor="#CBD5E1"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -907,32 +876,38 @@
                         <Button
                             android:id="@+id/btnOriAuto"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
-                            android:backgroundTint="#0F766E"
-                            android:text="Otomatis"
+                            android:backgroundTint="#4F46E5"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Auto"
                             android:textColor="#FFFFFF"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnOriLandscape"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="Kunci Miring"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Landscape"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnOriPortrait"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="Kunci Tegak"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Portrait"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -940,37 +915,37 @@
                     <Button
                         android:id="@+id/btnPatchLowGfxAll"
                         android:layout_width="match_parent"
-                        android:layout_height="38dp"
+                        android:layout_height="36dp"
                         android:layout_marginTop="12dp"
                         android:backgroundTint="#1E293B"
-                        android:text="Turunkan Grafik XML (Khusus Roblox Ori)"
+                        android:text="Low Graphics XML"
                         android:textColor="#E2E8F0"
                         android:textSize="11sp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="8dp"
                         android:orientation="horizontal">
 
                         <Button
                             android:id="@+id/btnTestRoot"
                             android:layout_width="0dp"
-                            android:layout_height="38dp"
+                            android:layout_height="36dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="Cek Root &amp; Engine"
+                            android:text="Check Engine"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnOpenGateway"
                             android:layout_width="0dp"
-                            android:layout_height="38dp"
+                            android:layout_height="36dp"
                             android:layout_weight="1"
                             android:backgroundTint="#1E293B"
-                            android:text="Cek Syarat Awal"
+                            android:text="Setup Check"
                             android:textColor="#E2E8F0"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -980,7 +955,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="Status engine akan muncul di sini."
+                        android:text="Engine status will appear here."
                         android:textColor="#94A3B8"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -988,7 +963,7 @@
         </ScrollView>
     </LinearLayout>
 
-    <!-- First-Time Startup Gateway Overlay -->
+    <!-- System Setup Gateway Overlay -->
     <ScrollView
         android:id="@+id/layoutGateway"
         android:layout_width="0dp"
@@ -1015,8 +990,8 @@
                 android:orientation="horizontal">
 
                 <ImageView
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
                     android:layout_marginEnd="10dp"
                     android:contentDescription="Kenshi Logo"
                     android:src="@drawable/ic_kenshi_logo" />
@@ -1025,9 +1000,9 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Persiapan Awal Kenshi"
+                    android:text="System Setup"
                     android:textColor="#F8FAFC"
-                    android:textSize="19sp"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -1035,7 +1010,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Pastikan syarat sistem di bawah sudah aktif supaya multi-akun &amp; limiter berjalan lancar."
+                android:text="Verify root and system permissions for multi-instance support."
                 android:textColor="#94A3B8"
                 android:textSize="12sp" />
 
@@ -1057,7 +1032,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="1. Akses Root (su)"
+                        android:text="1. Root Access (su)"
                         android:textColor="#F8FAFC"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -1077,7 +1052,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Buka Settings Redfinger -> Root Permission -> aktifkan untuk Kenshi."
+                    android:text="Enable Root Permission in Redfinger settings if needed."
                     android:textColor="#94A3B8"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -1100,7 +1075,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="2. Layar Virtual &amp; Engine Hemat"
+                        android:text="2. VirtualDisplay Engine"
                         android:textColor="#F8FAFC"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -1120,7 +1095,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Menjalankan banyak akun terisolasi di dalam kartu preview."
+                    android:text="Runs isolated Roblox displays inside Kenshi."
                     android:textColor="#94A3B8"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -1149,7 +1124,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="3. Bebas Pembatasan Baterai"
+                            android:text="3. Battery Unrestricted"
                             android:textColor="#F8FAFC"
                             android:textSize="13sp"
                             android:textStyle="bold" />
@@ -1168,7 +1143,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Supaya Auto-Rejoin tidak dimatikan sistem saat AFK lama."
+                        android:text="Prevents Android from killing AFK monitor."
                         android:textColor="#94A3B8"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -1179,7 +1154,7 @@
                     android:layout_height="34dp"
                     android:layout_marginStart="8dp"
                     android:backgroundTint="#1E293B"
-                    android:text="Atur"
+                    android:text="Fix"
                     android:textColor="#F8FAFC"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -1208,7 +1183,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="4. Izin Layar Mengambang (Opsional)"
+                            android:text="4. Overlay Permission (Optional)"
                             android:textColor="#F8FAFC"
                             android:textSize="13sp"
                             android:textStyle="bold" />
@@ -1217,7 +1192,7 @@
                             android:id="@+id/tvGwOverlayStatus"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="OPSIONAL"
+                            android:text="OPTIONAL"
                             android:textColor="#94A3B8"
                             android:textSize="12sp"
                             android:textStyle="bold" />
@@ -1227,7 +1202,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Memunculkan tombol kembali saat memakai fitur Buka App."
+                        android:text="Shows return pill when opening external app."
                         android:textColor="#94A3B8"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -1238,7 +1213,7 @@
                     android:layout_height="34dp"
                     android:layout_marginStart="8dp"
                     android:backgroundTint="#1E293B"
-                    android:text="Izinkan"
+                    android:text="Allow"
                     android:textColor="#F8FAFC"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -1252,20 +1227,20 @@
                 <Button
                     android:id="@+id/btnGwRecheck"
                     android:layout_width="0dp"
-                    android:layout_height="42dp"
+                    android:layout_height="40dp"
                     android:layout_marginEnd="8dp"
                     android:layout_weight="1"
                     android:backgroundTint="#1E293B"
-                    android:text="Cek Ulang Syarat"
+                    android:text="Recheck"
                     android:textColor="#F8FAFC"
                     android:textSize="12sp" />
 
                 <Button
                     android:id="@+id/btnGwExitApp"
                     android:layout_width="wrap_content"
-                    android:layout_height="42dp"
+                    android:layout_height="40dp"
                     android:backgroundTint="#7F1D1D"
-                    android:text="Tutup Aplikasi"
+                    android:text="Exit"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -1273,11 +1248,11 @@
             <Button
                 android:id="@+id/btnGwEnterApp"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="44dp"
                 android:layout_marginTop="10dp"
                 android:backgroundTint="#10B981"
                 android:enabled="false"
-                android:text="Masuk ke Aplikasi"
+                android:text="Continue"
                 android:textColor="#FFFFFF"
                 android:textSize="14sp"
                 android:textStyle="bold" />

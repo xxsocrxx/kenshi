@@ -5,7 +5,6 @@ import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -106,7 +105,7 @@ class FullControlActivity : AppCompatActivity() {
                 cur.copy(autoTapEnabled = !cur.autoTapEnabled)
             }
             if (updated?.autoTapEnabled == true) {
-                Toast.makeText(this, "Geser lingkaran biru ke tombol yang ingin di-tap", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Drag the blue circle to set tap target", Toast.LENGTH_SHORT).show()
             }
             updateHeaderAndFrame()
         }
@@ -128,7 +127,7 @@ class FullControlActivity : AppCompatActivity() {
             }
             Toast.makeText(
                 this,
-                "Target disimpan (${(pt.xRatio * 100).toInt()}%, ${(pt.yRatio * 100).toInt()}%)",
+                "Target saved (${(pt.xRatio * 100).toInt()}%, ${(pt.yRatio * 100).toInt()}%)",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -281,17 +280,19 @@ class FullControlActivity : AppCompatActivity() {
         }
 
         val userPart = inst.robloxUsername.ifBlank { rt.detectedUsername }
-        val baseTitle = if (userPart.isNotBlank()) "$userPart" else inst.accountLabel
-        val tapSummary = if (inst.autoTapEnabled) " • Tap #${rt.tapCount} (${rt.nextTapInSec}d)" else ""
+        val baseTitle = userPart.ifBlank { inst.accountLabel }
+        val tapSummary = if (inst.autoTapEnabled) " • Tap #${rt.tapCount} (${rt.nextTapInSec}s)" else ""
         tvTitle.text = "$baseTitle • CPU ${rt.cpuPercent}%$tapSummary"
 
-        btnRotate.text = if (currentIsPortrait) "Putar: Tegak" else "Putar: Miring"
+        btnRotate.text = if (currentIsPortrait) "Portrait" else "Landscape"
 
-        btnAutoTap.text = if (inst.autoTapEnabled) "Tap: AKTIF" else "Tap: MATI"
+        btnAutoTap.text = if (inst.autoTapEnabled) "Auto-Tap: ON" else "Auto-Tap: OFF"
         btnAutoTap.backgroundTintList = ColorStateList.valueOf(
-            Color.parseColor(if (inst.autoTapEnabled) "#10B981" else "#475569")
+            Color.parseColor(if (inst.autoTapEnabled) "#10B981" else "#1E293B")
         )
-        btnInterval.text = "${inst.tapIntervalSec} dtk"
+        btnInterval.text = "${inst.tapIntervalSec}s"
+        btnInterval.visibility = if (inst.autoTapEnabled) View.VISIBLE else View.GONE
+        btnTestTap.visibility = if (inst.autoTapEnabled) View.VISIBLE else View.GONE
 
         if (inst.autoTapEnabled) {
             tapOverlay.visibility = View.VISIBLE
@@ -316,7 +317,7 @@ class FullControlActivity : AppCompatActivity() {
             ivPreview.setImageDrawable(null)
             ivPreview.visibility = View.GONE
             tvFallback.visibility = View.VISIBLE
-            tvFallback.text = if (inst.isRunning) rt.statusNote else "Akun Belum Berjalan"
+            tvFallback.text = if (inst.isRunning) rt.statusNote else "Instance Stopped"
         }
     }
 

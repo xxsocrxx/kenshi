@@ -3,6 +3,7 @@ package com.kenshi.multimanager.root
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.kenshi.multimanager.BuildConfig
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -22,7 +23,7 @@ object DaemonClient {
         val byPkg: Map<String, ProcScanEntry>
     )
 
-    private const val PORT = 27183
+    private val PORT = BuildConfig.DAEMON_PORT
     private val token: String = UUID.randomUUID().toString().replace("-", "")
     private val startLock = Any()
 
@@ -46,7 +47,7 @@ object DaemonClient {
                 context.packageManager.getApplicationInfo(context.packageName, 0).sourceDir
             }.getOrNull() ?: return false
 
-            val baseCmd = "CLASSPATH='$apkPath' app_process /system/bin --nice-name=kenshi_daemon " +
+            val baseCmd = "CLASSPATH='$apkPath' app_process /system/bin --nice-name=${BuildConfig.DAEMON_NAME} " +
                 "com.kenshi.multimanager.root.RootDisplayDaemon $PORT $token >/dev/null 2>&1 &"
 
             RootShell.exec("su 1000 sh -c \"$baseCmd\" 2>/dev/null || $baseCmd", timeoutMs = 4000L)
@@ -70,19 +71,19 @@ object DaemonClient {
 
     fun testVirtualDisplayCapability(context: Context): Pair<Boolean, String> {
         if (!ensureRunning(context)) {
-            return false to "Daemon belum berjalan (Root belum aktif)"
+            return false to "Daemon offline (Root permission required)"
         }
-        val resp = getText("/test_vd") ?: return false to "Daemon tidak merespons"
+        val resp = getText("/test_vd") ?: return false to "Daemon timeout"
         return runCatching {
             val obj = JSONObject(resp)
             val ok = obj.optBoolean("ok", false)
             val detail = if (ok) {
                 "VirtualDisplay READY (Display #${obj.optInt("displayId")})"
             } else {
-                obj.optString("error", "VirtualDisplay gagal dibuat")
+                obj.optString("error", "VirtualDisplay unavailable")
             }
             ok to detail
-        }.getOrDefault(false to "Respons invalid")
+        }.getOrDefault(false to "Invalid daemon response")
     }
 
     fun ensureVirtualDisplay(context: Context, instanceId: String, width: Int, height: Int, dpi: Int): Int {
@@ -106,10 +107,11 @@ object DaemonClient {
         packageName: String,
         primaryUri: String,
         fallbackHttpsUri: String?,
-        displayId: Int
+        displayId: Int,
+        userId: Int = 0
     ): Boolean {
         if (!ensureRunning(context)) return false
-        val path = "/launch?pkg=${enc(packageName)}&uri=${enc(primaryUri)}&fallbackUri=${enc(fallbackHttpsUri.orEmpty())}&displayId=$displayId"
+        val path = "/launch?pkg=${enc(packageName)}&uri=${enc(primaryUri)}&fallbackUri=${enc(fallbackHttpsUri.orEmpty())}&displayId=$displayId&userId=$userId"
         val resp = getText(path, readTimeoutMs = 3500) ?: return false
         return runCatching { JSONObject(resp).optBoolean("ok", false) }.getOrDefault(false)
     }
@@ -176,7 +178,7 @@ object DaemonClient {
 
     fun shutdownDaemon() {
         runCatching { getText("/shutdown", readTimeoutMs = 600) }
-        RootShell.exec("pkill -9 -f kenshi_daemon >/dev/null 2>&1 || true", timeoutMs = 2000L)
+        RootShell.exec("pkill -9 -f ${BuildConfig.DAEMON_NAME} >/dev/null 2>&1 || true", timeoutMs = 2000L)
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")

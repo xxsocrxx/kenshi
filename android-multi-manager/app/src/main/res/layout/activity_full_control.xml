@@ -25,7 +25,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:singleLine="true"
-            android:text="Akun 1 • CPU 0%"
+            android:text="Account 1 • CPU 0%"
             android:textColor="#F8FAFC"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -43,69 +43,69 @@
                 <Button
                     android:id="@+id/btnControlRotate"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
+                    android:layout_height="30dp"
                     android:layout_marginEnd="4dp"
                     android:backgroundTint="#1E293B"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:paddingHorizontal="9dp"
                     android:singleLine="true"
-                    android:text="Putar: Miring"
+                    android:text="Landscape"
                     android:textColor="#E2E8F0"
                     android:textSize="10sp" />
 
                 <Button
                     android:id="@+id/btnControlAutoTap"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
+                    android:layout_height="30dp"
                     android:layout_marginEnd="4dp"
-                    android:backgroundTint="#475569"
+                    android:backgroundTint="#1E293B"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:paddingHorizontal="9dp"
                     android:singleLine="true"
-                    android:text="Tap: MATI"
-                    android:textColor="#FFFFFF"
+                    android:text="Auto-Tap: OFF"
+                    android:textColor="#E2E8F0"
                     android:textSize="10sp" />
 
                 <Button
                     android:id="@+id/btnControlInterval"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
+                    android:layout_height="30dp"
                     android:layout_marginEnd="4dp"
                     android:backgroundTint="#1E293B"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:paddingHorizontal="8dp"
                     android:singleLine="true"
-                    android:text="180 dtk"
+                    android:text="180s"
                     android:textColor="#E2E8F0"
                     android:textSize="10sp" />
 
                 <Button
                     android:id="@+id/btnControlTestTap"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
+                    android:layout_height="30dp"
                     android:layout_marginEnd="4dp"
-                    android:backgroundTint="#0369A1"
+                    android:backgroundTint="#4F46E5"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:paddingHorizontal="8dp"
+                    android:paddingHorizontal="9dp"
                     android:singleLine="true"
-                    android:text="Tes"
+                    android:text="Test"
                     android:textColor="#FFFFFF"
                     android:textSize="10sp" />
 
                 <Button
                     android:id="@+id/btnControlClose"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:backgroundTint="#991B1B"
+                    android:layout_height="30dp"
+                    android:backgroundTint="#7F1D1D"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:paddingHorizontal="10dp"
                     android:singleLine="true"
-                    android:text="Tutup"
+                    android:text="Close"
                     android:textColor="#FFFFFF"
                     android:textSize="10sp" />
             </LinearLayout>
@@ -131,7 +131,7 @@
                 android:id="@+id/ivControlPreview"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:contentDescription="Layar game kontrol penuh"
+                android:contentDescription="Fullscreen game stream"
                 android:scaleType="fitXY" />
 
             <TextView
@@ -139,7 +139,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:gravity="center"
-                android:text="Menunggu tampilan game..."
+                android:text="Waiting for game stream..."
                 android:textColor="#94A3B8"
                 android:textSize="13sp" />
 

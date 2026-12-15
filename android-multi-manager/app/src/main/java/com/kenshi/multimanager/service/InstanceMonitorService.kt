@@ -15,6 +15,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.kenshi.multimanager.MainActivity
+import com.kenshi.multimanager.R
 import com.kenshi.multimanager.data.InstanceRepository
 import com.kenshi.multimanager.model.InstanceConfig
 import com.kenshi.multimanager.model.InstanceState
@@ -201,9 +202,9 @@ class InstanceMonitorService : Service() {
             SessionRuntimeState.daemonConnected = DaemonClient.ensureRunning(this)
         }
 
-        val runningPkgs = list.filter { it.isRunning }.map { it.packageName }
+        val runningKeys = list.filter { it.isRunning }.map { "${it.userId}:${it.packageName}" }
         val procScan = if (hasRoot && SessionRuntimeState.daemonConnected) {
-            DaemonClient.scanProcesses(runningPkgs)
+            DaemonClient.scanProcesses(runningKeys)
         } else {
             null
         }
@@ -214,8 +215,10 @@ class InstanceMonitorService : Service() {
         val focusedIsRunning = focusedId != null && list.any { it.id == focusedId && it.isRunning }
         val anyBooting = list.any { instItem ->
             if (!instItem.isRunning) return@any false
-            val st = SessionRuntimeState.runtimeById[instItem.id]?.state
-            st == InstanceState.STARTING ||
+            val rt = SessionRuntimeState.runtimeById[instItem.id]
+            val st = rt?.state
+            val inGrace = rt != null && rt.lastLaunchEpochMs > 0L && (now - rt.lastLaunchEpochMs) < 40_000L
+            inGrace || st == InstanceState.STARTING ||
                 st == InstanceState.JOINING ||
                 st == InstanceState.REJOINING ||
                 st == InstanceState.TELEPORTING
@@ -243,13 +246,14 @@ class InstanceMonitorService : Service() {
                 continue
             }
 
-            val scannedEntry = procScan?.byPkg?.get(inst.packageName)
-            val pid = scannedEntry?.pid ?: if (hasRoot && procScan == null) RootShell.getMainPid(inst.packageName) else -1
+            val procKey = "${inst.userId}:${inst.packageName}"
+            val scannedEntry = procScan?.byPkg?.get(procKey)
+            val pid = scannedEntry?.pid ?: if (hasRoot && procScan == null) RootShell.getMainPid(inst.packageName, inst.userId) else -1
             if (pid > 0) {
                 // Read-only log watcher on even ticks or while connecting (~7s interval in steady AFK)
                 val shouldPollLogs = hasRoot && (tickSeq % 2 == 0 || prevRt.state != InstanceState.IN_GAME)
                 val logRes = if (shouldPollLogs) {
-                    RobloxLogWatcher.pollLogEvent(inst.packageName, pid)
+                    RobloxLogWatcher.pollLogEvent(inst.packageName, pid, inst.userId)
                 } else {
                     com.kenshi.multimanager.root.LogPollResult(LogEventType.NONE)
                 }
@@ -307,8 +311,10 @@ class InstanceMonitorService : Service() {
                 val procCpu = scannedEntry?.cpuPercent ?: SystemTelemetry.readProcessCpuPercent(pid)
                 val procRamMb = scannedEntry?.ramMb ?: SystemTelemetry.readProcessRamMb(pid)
 
-                // Always-on Focus Boost + Startup Priority CPU allocation
-                val isBootingNow = nextState == InstanceState.STARTING ||
+                // Always-on Focus Boost + 40s Startup Grace Period
+                val inStartupGrace = prevRt.lastLaunchEpochMs > 0L && (now - prevRt.lastLaunchEpochMs) < 40_000L
+                val isBootingNow = inStartupGrace ||
+                    nextState == InstanceState.STARTING ||
                     nextState == InstanceState.JOINING ||
                     nextState == InstanceState.REJOINING ||
                     nextState == InstanceState.TELEPORTING
@@ -327,13 +333,14 @@ class InstanceMonitorService : Service() {
                     shouldThrottleBg -> min(inst.cpuCapPercent, 30)
                     else -> inst.cpuCapPercent
                 }
+                val effectiveRamLimitMb = if (isBootingNow) 0 else inst.ramLimitMb
 
                 val hardOomTriggered = SystemTelemetry.applyPerformanceControls(
                     pid = pid,
                     packageName = inst.packageName,
                     profile = effectiveProfile,
                     cpuCapPercent = effectiveCpuCap,
-                    ramLimitMb = inst.ramLimitMb,
+                    ramLimitMb = effectiveRamLimitMb,
                     measuredRamMb = procRamMb
                 )
 
@@ -344,7 +351,7 @@ class InstanceMonitorService : Service() {
 
                 var detectedUser = prevRt.detectedUsername.ifBlank { inst.robloxUsername }
                 if (detectedUser.isBlank() && (tickSeq % 4 == 1)) {
-                    val foundUser = RootShell.detectRobloxUsername(inst.packageName)
+                    val foundUser = RootShell.detectRobloxUsername(inst.packageName, inst.userId)
                     if (!foundUser.isNullOrBlank()) {
                         detectedUser = foundUser
                         repository.updateInstance(inst.id) { cur -> cur.copy(robloxUsername = foundUser) }
@@ -355,14 +362,9 @@ class InstanceMonitorService : Service() {
                 var curW = prevRt.frameWidth
                 var curH = prevRt.frameHeight
                 var curPortrait = prevRt.isPortrait
-                val resolvedTarget = inst.placeIdOrLink.ifBlank { settings.defaultTargetLink }
 
                 if (displayId <= 0 && SessionRuntimeState.daemonConnected) {
-                    val targetPortrait = when (inst.orientationMode) {
-                        1 -> true
-                        2 -> false
-                        else -> resolvedTarget.isBlank()
-                    }
+                    val targetPortrait = inst.orientationMode == 1
                     val (dw, dh, ddpi) = computeDimensions(inst, targetPortrait)
                     displayId = DaemonClient.ensureVirtualDisplay(this, inst.id, dw, dh, ddpi)
                     if (displayId > 0) {
@@ -520,7 +522,7 @@ class InstanceMonitorService : Service() {
             if (cancelStaggerFlag || shuttingDown || Thread.currentThread().isInterrupted) break
             val latest = repository.loadInstances().find { it.id == item.id } ?: continue
             if (!latest.isRunning) continue
-            val existingPid = if (RootShell.isRootAvailable()) RootShell.getMainPid(latest.packageName) else -1
+            val existingPid = if (RootShell.isRootAvailable()) RootShell.getMainPid(latest.packageName, latest.userId) else -1
             if (existingPid <= 0) {
                 handleStartOne(latest.id, isRejoin = false)
                 if (index < list.lastIndex && !cancelStaggerFlag && !shuttingDown) {
@@ -563,10 +565,10 @@ class InstanceMonitorService : Service() {
         val hasRoot = RootShell.isRootAvailable()
         for (inst in list) {
             if (hasRoot) {
-                for (pid in RootShell.getAllPids(inst.packageName)) {
+                for (pid in RootShell.getAllPids(inst.packageName, inst.userId)) {
                     SystemTelemetry.ensureResumed(pid)
                 }
-                RootShell.forceStop(inst.packageName)
+                RootShell.forceStop(inst.packageName, inst.userId)
                 DaemonClient.releaseVirtualDisplay(inst.id)
             }
             SessionRuntimeState.runtimeById[inst.id] = InstanceRuntime(
@@ -603,28 +605,24 @@ class InstanceMonitorService : Service() {
         }
 
         RootShell.applyMultiInstanceSystemTweaks()
-        RootShell.whitelistDoze(inst.packageName)
+        RootShell.whitelistDoze(inst.packageName, inst.userId)
         if (isRejoin) {
-            for (oldPid in RootShell.getAllPids(inst.packageName)) {
+            for (oldPid in RootShell.getAllPids(inst.packageName, inst.userId)) {
                 SystemTelemetry.ensureResumed(oldPid)
             }
-            RootShell.forceStop(inst.packageName)
+            RootShell.forceStop(inst.packageName, inst.userId)
             Thread.sleep(400L)
         }
 
         val settings = repository.loadGlobalSettings()
-        RobloxLogWatcher.clearPackage(inst.packageName)
+        RobloxLogWatcher.clearPackage(inst.packageName, inst.userId)
         if (settings.forceLowGraphicsXml) {
-            RootShell.patchLowGraphicsXml(inst.packageName)
+            RootShell.patchLowGraphicsXml(inst.packageName, inst.userId)
         }
         SessionRuntimeState.daemonConnected = DaemonClient.ensureRunning(this)
         val targetLink = inst.placeIdOrLink.ifBlank { settings.defaultTargetLink }
-        // If no game link (login/home), start in Portrait; if joining game, start in Landscape unless forced Portrait
-        val initialPortrait = when (inst.orientationMode) {
-            1 -> true
-            2 -> false
-            else -> targetLink.isBlank()
-        }
+        // Default to Landscape (16:9) so MainGameActivity never bounces on rotation pause
+        val initialPortrait = inst.orientationMode == 1
         val (dw, dh, ddpi) = computeDimensions(inst, initialPortrait)
 
         val displayId = if (SessionRuntimeState.daemonConnected) {
@@ -633,12 +631,44 @@ class InstanceMonitorService : Service() {
             -1
         }
 
+        if (displayId <= 0) {
+            SessionRuntimeState.runtimeById[inst.id] = InstanceRuntime(
+                instanceId = inst.id,
+                state = InstanceState.ERROR,
+                statusNote = "VirtualDisplay unavailable"
+            )
+            repository.updateInstance(inst.id) { cur ->
+                cur.copy(isRunning = false, virtualDisplayId = -1, statusText = "VirtualDisplay unavailable")
+            }
+            postUiRefresh()
+            return
+        }
+
+        // Stage 1: Cold-launch Roblox launcher strictly onto VirtualDisplay
         val launched = RootShell.launchOnDisplay(
             context = this,
             packageName = inst.packageName,
-            targetInput = targetLink,
+            userId = inst.userId,
             displayId = displayId
         )
+
+        // Stage 2: Warm deep-link delivery (6.5s later) without CLEAR_TASK so game join doesn't bounce
+        if (launched && targetLink.isNotBlank()) {
+            worker.schedule({
+                if (!shuttingDown) {
+                    val fresh = repository.loadInstances().find { it.id == inst.id }
+                    if (fresh?.isRunning == true) {
+                        RootShell.deliverDeepLinkOnDisplay(
+                            context = this,
+                            packageName = fresh.packageName,
+                            userId = fresh.userId,
+                            targetInput = targetLink,
+                            displayId = displayId
+                        )
+                    }
+                }
+            }, 6500L, TimeUnit.MILLISECONDS)
+        }
 
         val prevRt = SessionRuntimeState.runtimeById[inst.id] ?: InstanceRuntime(inst.id)
         val newRejoinCount = if (isRejoin) inst.rejoinCount + 1 else inst.rejoinCount
@@ -647,7 +677,7 @@ class InstanceMonitorService : Service() {
         } else {
             InstanceState.ERROR
         }
-        val username = inst.robloxUsername.ifBlank { RootShell.detectRobloxUsername(inst.packageName).orEmpty() }
+        val username = inst.robloxUsername.ifBlank { RootShell.detectRobloxUsername(inst.packageName, inst.userId).orEmpty() }
 
         SessionRuntimeState.runtimeById[inst.id] = prevRt.copy(
             displayId = displayId,
@@ -663,7 +693,7 @@ class InstanceMonitorService : Service() {
             lastTapEpochMs = now,
             rejoinCount = newRejoinCount,
             statusNote = if (launched) {
-                if (displayId > 0) "Starting (VD #$displayId)" else "Starting (Main Display)"
+                "Starting (VD #$displayId)"
             } else {
                 "Failed to launch ${inst.packageName}"
             }
@@ -685,10 +715,10 @@ class InstanceMonitorService : Service() {
     private fun handleStopOne(instanceId: String) {
         val inst = repository.loadInstances().find { it.id == instanceId } ?: return
         if (RootShell.isRootAvailable()) {
-            for (pid in RootShell.getAllPids(inst.packageName)) {
+            for (pid in RootShell.getAllPids(inst.packageName, inst.userId)) {
                 SystemTelemetry.ensureResumed(pid)
             }
-            RootShell.forceStop(inst.packageName)
+            RootShell.forceStop(inst.packageName, inst.userId)
             DaemonClient.releaseVirtualDisplay(inst.id)
         }
 
@@ -747,7 +777,7 @@ class InstanceMonitorService : Service() {
                 lastTapEpochMs = now,
                 lastAutoTapAtMs = now,
                 nextTapInSec = inst.tapIntervalSec,
-                statusNote = "Tes Tap OK (#${rt.tapCount + 1})"
+                statusNote = "Tap OK (#${rt.tapCount + 1})"
             )
             postUiRefresh()
         }
@@ -757,12 +787,7 @@ class InstanceMonitorService : Service() {
         val inst = repository.loadInstances().find { it.id == instanceId } ?: return
 
         if (RootShell.isRootAvailable()) {
-            RootShell.launchOnDisplay(
-                context = this,
-                packageName = inst.packageName,
-                targetInput = "",
-                displayId = 0
-            )
+            RootShell.launchOnMainDisplayExplicit(inst.packageName, inst.userId)
         } else {
             runCatching {
                 packageManager.getLaunchIntentForPackage(inst.packageName)?.let {
@@ -830,8 +855,8 @@ class InstanceMonitorService : Service() {
         val pendingIntent = PendingIntent.getActivity(this, 1001, openIntent, flags)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Kenshi Multi-Manager")
-            .setContentText("$activeCount/$totalCount active • Anti-AFK & Auto-Rejoin running")
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText("$activeCount/$totalCount active • Monitor running")
             .setSmallIcon(android.R.drawable.ic_popup_sync)
             .setContentIntent(pendingIntent)
             .setOngoing(true)

@@ -25,25 +25,28 @@ object RobloxLogWatcher {
     private val lastLineMap = ConcurrentHashMap<String, String>()
     private val cachedLogFileMap = ConcurrentHashMap<String, String>()
 
-    fun clearPackage(packageName: String) {
+    fun clearPackage(packageName: String, userId: Int = 0) {
         if (packageName.isBlank()) return
-        lastPidMap.remove(packageName)
-        lastLineMap.remove(packageName)
-        cachedLogFileMap.remove(packageName)
+        val key = "${userId.coerceAtLeast(0)}:$packageName"
+        lastPidMap.remove(key)
+        lastLineMap.remove(key)
+        cachedLogFileMap.remove(key)
     }
 
-    fun pollLogEvent(packageName: String, pid: Int): LogPollResult {
+    fun pollLogEvent(packageName: String, pid: Int, userId: Int = 0): LogPollResult {
         val safePkg = packageName.replace(Regex("[^A-Za-z0-9._]"), "")
         if (safePkg.isBlank() || pid <= 0) return LogPollResult(LogEventType.NONE)
+        val uid = userId.coerceAtLeast(0)
+        val key = "$uid:$safePkg"
 
-        val prevPid = lastPidMap[safePkg]
+        val prevPid = lastPidMap[key]
         if (prevPid != null && prevPid != pid) {
-            lastLineMap.remove(safePkg)
-            cachedLogFileMap.remove(safePkg)
+            lastLineMap.remove(key)
+            cachedLogFileMap.remove(key)
         }
-        lastPidMap[safePkg] = pid
+        lastPidMap[key] = pid
 
-        val cachedPath = cachedLogFileMap[safePkg].orEmpty().replace("'", "")
+        val cachedPath = cachedLogFileMap[key].orEmpty().replace("'", "")
         val cmd = """
             LATEST="$cachedPath"
             if [ -n "${'$'}LATEST" ] && [ -f "${'$'}LATEST" ]; then
@@ -51,7 +54,7 @@ object RobloxLogWatcher {
               tail -n 30 "${'$'}LATEST" 2>/dev/null
             else
               LATEST=""
-              for d in "/data/data/$safePkg/files/appData/logs" "/data/user/0/$safePkg/files/appData/logs"; do
+              for d in "/data/user/$uid/$safePkg/files/appData/logs" "/data/data/$safePkg/files/appData/logs"; do
                 if [ -d "${'$'}d" ]; then
                   F=${'$'}(ls -t "${'$'}d"/*.log 2>/dev/null | head -n 1)
                   if [ -n "${'$'}F" ]; then
@@ -76,7 +79,7 @@ object RobloxLogWatcher {
         val firstLine = rawLines.firstOrNull().orEmpty()
         if (firstLine.startsWith("__LOGPATH__:")) {
             val discovered = firstLine.removePrefix("__LOGPATH__:").trim()
-            if (discovered.isNotEmpty()) cachedLogFileMap[safePkg] = discovered
+            if (discovered.isNotEmpty()) cachedLogFileMap[key] = discovered
         }
 
         val lines = if (firstLine.startsWith("__LOGPATH__:")) rawLines.drop(1) else rawLines
@@ -84,7 +87,6 @@ object RobloxLogWatcher {
         for (i in lines.indices.reversed()) {
             val line = lines[i]
             val lower = line.lowercase()
-            // Ignore in-game script print statements
             if (lower.contains("flog::output")) continue
 
             val matched: LogPollResult? = when {
@@ -95,11 +97,11 @@ object RobloxLogWatcher {
             }
 
             if (matched != null) {
-                val lastSeen = lastLineMap[safePkg]
+                val lastSeen = lastLineMap[key]
                 if (lastSeen == line) {
                     return LogPollResult(LogEventType.NONE)
                 }
-                lastLineMap[safePkg] = line
+                lastLineMap[key] = line
                 return matched
             }
         }

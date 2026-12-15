@@ -12,7 +12,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Nama Akun / Label"
+            android:text="Account Name"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -20,24 +20,24 @@
             android:id="@+id/etAccountLabel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Akun 1 (@Username)"
+            android:hint="Account 1 (@Username)"
             android:inputType="text" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Paket APK Roblox Clone"
+            android:text="Package"
             android:textSize="12sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnPickPackage"
             android:layout_width="match_parent"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_marginTop="4dp"
             android:backgroundTint="#1E293B"
-            android:text="Pilih dari APK Terpasang"
+            android:text="Pick Installed APK"
             android:textColor="#E2E8F0"
             android:textSize="12sp" />
 
@@ -46,14 +46,14 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:hint="Nama package (contoh: com.roblox.clienu)"
+            android:hint="com.roblox.client"
             android:inputType="textNoSuggestions" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Link Private Server / Place ID"
+            android:text="Server Link"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -62,7 +62,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:hint="https://www.roblox.com/share?code=... atau Place ID"
+            android:hint="https://www.roblox.com/share?code=... or Place ID"
             android:inputType="textUri" />
 
         <TextView
@@ -70,7 +70,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="Terdeteksi: Lobby Roblox"
+            android:text="Detected: Roblox Home"
             android:textColor="#38BDF8"
             android:textSize="11sp" />
 
@@ -78,7 +78,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="Profil Performa (CPU + RAM)"
+            android:text="Profile"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -91,42 +91,50 @@
             <Button
                 android:id="@+id/btnDlgProfSaver"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#1E293B"
-                android:text="Hemat"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Eco"
                 android:textColor="#E2E8F0"
                 android:textSize="10sp" />
 
             <Button
                 android:id="@+id/btnDlgProfBalanced"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#4F46E5"
-                android:text="Seimbang"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Balanced"
                 android:textColor="#FFFFFF"
                 android:textSize="10sp" />
 
             <Button
                 android:id="@+id/btnDlgProfPerf"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#1E293B"
-                android:text="Performa"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="High"
                 android:textColor="#E2E8F0"
                 android:textSize="10sp" />
 
             <Button
                 android:id="@+id/btnDlgProfOff"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
                 android:layout_weight="1"
                 android:backgroundTint="#1E293B"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="Off"
                 android:textColor="#E2E8F0"
                 android:textSize="10sp" />
@@ -137,7 +145,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Batas CPU: 50% (Seimbang)"
+            android:text="CPU Limit: 50%"
             android:textColor="#38BDF8"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -153,7 +161,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Batas RAM: 2.0 GB (Seimbang)"
+            android:text="RAM Limit: 2.0 GB"
             android:textColor="#F59E0B"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -169,13 +177,13 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Masuk Lagi Otomatis Saat Terputus (Auto-Rejoin)" />
+            android:text="Auto-Rejoin" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Restart Berkala Akun Ini"
+            android:text="Auto-Refresh"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -188,43 +196,51 @@
             <Button
                 android:id="@+id/btnDlgSchedOff"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#4F46E5"
-                android:text="Mati"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Off"
                 android:textColor="#FFFFFF"
                 android:textSize="10sp" />
 
             <Button
                 android:id="@+id/btnDlgSched60"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#1E293B"
-                android:text="1 Jam"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="1h"
                 android:textColor="#E2E8F0"
                 android:textSize="10sp" />
 
             <Button
                 android:id="@+id/btnDlgSched120"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#1E293B"
-                android:text="2 Jam"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="2h"
                 android:textColor="#E2E8F0"
                 android:textSize="10sp" />
 
             <Button
                 android:id="@+id/btnDlgSched240"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="32dp"
                 android:layout_weight="1"
                 android:backgroundTint="#1E293B"
-                android:text="4 Jam"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="4h"
                 android:textColor="#E2E8F0"
                 android:textSize="10sp" />
         </LinearLayout>
@@ -233,7 +249,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="Login Cepat Pakai Cookie (.ROBLOSECURITY)"
+            android:text="Cookie Login (.ROBLOSECURITY)"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -242,7 +258,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:hint="Tempel cookie _|WARNING:-DO-NOT-SHARE... atau user:pass:cookie"
+            android:hint="_|WARNING:-DO-NOT-SHARE... or user:pass:cookie"
             android:inputType="textNoSuggestions"
             android:maxLines="2"
             android:textSize="11sp" />
@@ -253,7 +269,7 @@
             android:layout_height="36dp"
             android:layout_marginTop="4dp"
             android:backgroundTint="#4F46E5"
-            android:text="Pasang Cookie ke APK Ini"
+            android:text="Inject Cookie"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
 

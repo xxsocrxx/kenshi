@@ -29,12 +29,14 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android-multi-manager
-        run: gradle assembleDebug --stacktrace
+        run: gradle assembleCloneDebug assembleVirtualDebug --stacktrace
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: KenshiMultiManager-debug-apk
-          path: android-multi-manager/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android-multi-manager/app/build/outputs/apk/clone/debug/app-clone-debug.apk
+            android-multi-manager/app/build/outputs/apk/virtual/debug/app-virtual-debug.apk
           if-no-files-found: error
           retention-days: 30

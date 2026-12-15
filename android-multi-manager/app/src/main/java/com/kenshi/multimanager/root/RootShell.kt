@@ -127,32 +127,33 @@ object RootShell {
     fun applyMultiInstanceSystemTweaks() {
         exec(
             """
-            settings put global enable_freeform_support 0
+            settings put global enable_freeform_support 1
             settings put global force_resizable_activities 1
+            settings put global force_desktop_mode_on_external_displays 1
             settings put global stay_on_while_plugged_in 7
             """.trimIndent(),
             timeoutMs = 5000L
         )
     }
 
-    fun whitelistDoze(packageName: String) {
+    fun whitelistDoze(packageName: String, userId: Int = 0) {
         val safePkg = sanitizeShellArg(packageName)
         exec("dumpsys deviceidle whitelist +$safePkg >/dev/null 2>&1 || true", timeoutMs = 3000L)
     }
 
-    fun getMainPid(packageName: String): Int {
+    fun getMainPid(packageName: String, userId: Int = 0): Int {
         val safePkg = sanitizeShellArg(packageName)
         if (safePkg.isBlank()) return -1
-        val pidofRes = exec("pidof $safePkg 2>/dev/null || true", timeoutMs = 2000L)
-        val pids = pidofRes.output.trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
-        if (pids.isNotEmpty()) return pids.minOrNull() ?: -1
-
+        val uid = userId.coerceAtLeast(0)
         val cmd = """
             for p in /proc/[0-9]*; do
               c=${'$'}(tr '\0' '\n' < "${'$'}p/cmdline" 2>/dev/null | head -n 1)
               if [ "${'$'}c" = "$safePkg" ]; then
-                echo "${'$'}{p#/proc/}"
-                exit 0
+                u=${'$'}(awk '/^Uid:/{print int(${'$'}2/100000)}' "${'$'}p/status" 2>/dev/null)
+                if [ "${'$'}u" = "$uid" ]; then
+                  echo "${'$'}{p#/proc/}"
+                  exit 0
+                fi
               fi
             done
         """.trimIndent()
@@ -160,14 +161,18 @@ object RootShell {
         return res.output.lineSequence().firstOrNull()?.trim()?.toIntOrNull() ?: -1
     }
 
-    fun getAllPids(packageName: String): List<Int> {
+    fun getAllPids(packageName: String, userId: Int = 0): List<Int> {
         val safePkg = sanitizeShellArg(packageName)
         if (safePkg.isBlank()) return emptyList()
+        val uid = userId.coerceAtLeast(0)
         val cmd = """
             for p in /proc/[0-9]*; do
               c=${'$'}(tr '\0' '\n' < "${'$'}p/cmdline" 2>/dev/null | head -n 1)
               case "${'$'}c" in
-                "$safePkg"|"$safePkg":*) echo "${'$'}{p#/proc/}" ;;
+                "$safePkg"|"$safePkg":*)
+                  u=${'$'}(awk '/^Uid:/{print int(${'$'}2/100000)}' "${'$'}p/status" 2>/dev/null)
+                  if [ "${'$'}u" = "$uid" ]; then echo "${'$'}{p#/proc/}"; fi
+                  ;;
               esac
             done
         """.trimIndent()
@@ -175,19 +180,20 @@ object RootShell {
         return res.output.lineSequence().mapNotNull { it.trim().toIntOrNull() }.toList()
     }
 
-    fun getPid(packageName: String): Int = getMainPid(packageName)
+    fun getPid(packageName: String, userId: Int = 0): Int = getMainPid(packageName, userId)
 
-    fun detectRobloxUsername(packageName: String): String? {
+    fun detectRobloxUsername(packageName: String, userId: Int = 0): String? {
         val safePkg = sanitizeShellArg(packageName)
         if (safePkg.isBlank()) return null
+        val uid = userId.coerceAtLeast(0)
         val cmd = """
-            for f in "/data/data/$safePkg/files/appStorage.json" "/data/user/0/$safePkg/files/appStorage.json"; do
+            for f in "/data/user/$uid/$safePkg/files/appStorage.json" "/data/data/$safePkg/files/appStorage.json"; do
               if [ -f "${'$'}f" ]; then
                 grep -oE '"Username"\s*:\s*"[^"]+"' "${'$'}f" | head -n 1
                 exit 0
               fi
             done
-            for d in "/data/data/$safePkg/shared_prefs" "/data/user/0/$safePkg/shared_prefs"; do
+            for d in "/data/user/$uid/$safePkg/shared_prefs" "/data/data/$safePkg/shared_prefs"; do
               if [ -d "${'$'}d" ]; then
                 grep -rhE 'Username|username' "${'$'}d" 2>/dev/null | head -n 3
                 exit 0
@@ -235,81 +241,151 @@ object RootShell {
         }
     }
 
-    fun forceStop(packageName: String) {
+    fun forceStop(packageName: String, userId: Int = 0) {
         val safePkg = sanitizeShellArg(packageName)
-        exec("am force-stop $safePkg", timeoutMs = 4000L)
+        val uid = userId.coerceAtLeast(0)
+        exec("am force-stop --user $uid $safePkg 2>/dev/null || am force-stop $safePkg", timeoutMs = 4000L)
     }
 
+    /**
+     * Stage 1 cold launch onto VirtualDisplay ONLY (never leaks onto Display 0).
+     */
     fun launchOnDisplay(
         context: Context,
         packageName: String,
+        userId: Int = 0,
+        displayId: Int
+    ): Boolean {
+        if (displayId <= 0) return false
+        val safePkg = sanitizeShellArg(packageName)
+        if (safePkg.isBlank()) return false
+        val uid = userId.coerceAtLeast(0)
+
+        if (uid > 0) {
+            VirtualUserManager.ensureUserStarted(uid)
+        }
+        forceStop(safePkg, uid)
+        Thread.sleep(250L)
+
+        var ok = false
+        if (uid == 0) {
+            ok = DaemonClient.launchPackageOnDisplay(
+                context = context,
+                packageName = safePkg,
+                primaryUri = "",
+                fallbackHttpsUri = null,
+                displayId = displayId,
+                userId = uid
+            )
+        }
+
+        if (!ok) {
+            val resComp = exec("cmd package resolve-activity --brief --user $uid $safePkg 2>/dev/null | tail -n 1")
+            val component = resComp.output.lineSequence().lastOrNull()?.trim().orEmpty()
+            val targetComp = if (component.contains("/") && !component.contains("No activity", ignoreCase = true)) {
+                sanitizeSingleQuote(component)
+            } else {
+                "$safePkg/com.roblox.client.startup.ActivitySplash"
+            }
+
+            val attempts = listOf(
+                "am start --user $uid --display $displayId --windowingMode 1 -S -f 0x18008000 -n '$targetComp'",
+                "am start --user $uid --display $displayId -S -f 0x18008000 -n '$targetComp'",
+                "am start --user $uid --display $displayId -f 0x18008000 -n '$safePkg/com.roblox.client.ActivityNativeMain'"
+            )
+            for (cmd in attempts) {
+                if (isAmStartOk(exec(cmd, timeoutMs = 8000L))) {
+                    ok = true
+                    break
+                }
+            }
+        }
+
+        if (ok) {
+            Thread.sleep(600L)
+            enforceOnVirtualDisplay(context.packageName, safePkg, displayId)
+        }
+        return ok
+    }
+
+    /**
+     * Stage 2 warm game/private-server deep link delivery without CLEAR_TASK so MainGameActivity won't bounce.
+     */
+    fun deliverDeepLinkOnDisplay(
+        context: Context,
+        packageName: String,
+        userId: Int = 0,
         targetInput: String,
         displayId: Int
     ): Boolean {
+        if (displayId <= 0 || targetInput.isBlank()) return false
         val safePkg = sanitizeShellArg(packageName)
+        if (safePkg.isBlank()) return false
+        val uid = userId.coerceAtLeast(0)
         val parsed = RobloxLinkParser.parse(targetInput)
-
-        if (displayId > 0) {
-            val existing = getMainPid(packageName)
-            if (existing > 0) {
-                forceStop(packageName)
-                Thread.sleep(250L)
-            }
-            if (DaemonClient.launchPackageOnDisplay(
-                    context = context,
-                    packageName = packageName,
-                    primaryUri = if (targetInput.isBlank()) "" else parsed.primaryUri,
-                    fallbackHttpsUri = parsed.fallbackHttpsUri,
-                    displayId = displayId
-                )
-            ) {
-                return true
-            }
-        }
-
-        val displayFlag = if (displayId > 0) "--display $displayId " else ""
-        val windowFlags = if (displayId > 0) "--windowingMode 1 " else ""
-
-        if (targetInput.isBlank()) {
-            val resComp = exec("cmd package resolve-activity --brief $safePkg | tail -n 1")
-            val component = resComp.output.lineSequence().lastOrNull()?.trim().orEmpty()
-            if (component.contains("/") && !component.contains("No activity", ignoreCase = true)) {
-                val withWindowMode = exec("am start --user 0 $displayFlag$windowFlags-f 0x10008000 -n '${sanitizeSingleQuote(component)}'")
-                if (isAmStartOk(withWindowMode)) return true
-                val withoutWindowMode = exec("am start --user 0 $displayFlag-f 0x10008000 -n '${sanitizeSingleQuote(component)}'")
-                if (isAmStartOk(withoutWindowMode)) return true
-            }
-            val monkeyRes = exec("monkey -p $safePkg -c android.intent.category.LAUNCHER 1")
-            return monkeyRes.exitCode == 0
-        }
-
         val primary = sanitizeSingleQuote(parsed.primaryUri)
-        val attempts = mutableListOf<String>()
-        if (windowFlags.isNotBlank()) {
-            attempts.add("am start --user 0 $displayFlag$windowFlags-f 0x10008000 -a android.intent.action.VIEW -d '$primary' -p $safePkg")
-            attempts.add("am start --user 0 $displayFlag$windowFlags-f 0x10008000 -a android.intent.action.VIEW -d '$primary' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
-        }
-        attempts.add("am start --user 0 $displayFlag-f 0x10008000 -a android.intent.action.VIEW -d '$primary' -p $safePkg")
-        attempts.add("am start --user 0 $displayFlag-f 0x10008000 -a android.intent.action.VIEW -d '$primary' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
 
+        val attempts = mutableListOf(
+            "am start --user $uid --display $displayId -f 0x14000000 -a android.intent.action.VIEW -d '$primary' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'",
+            "am start --user $uid --display $displayId -f 0x14000000 -a android.intent.action.VIEW -d '$primary' -p $safePkg"
+        )
         parsed.fallbackHttpsUri?.let { httpsFallback ->
             val safeHttps = sanitizeSingleQuote(httpsFallback)
-            attempts.add("am start --user 0 $displayFlag-f 0x10008000 -a android.intent.action.VIEW -d '$safeHttps' -p $safePkg")
-            attempts.add("am start --user 0 $displayFlag-f 0x10008000 -a android.intent.action.VIEW -d '$safeHttps' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
+            attempts.add("am start --user $uid --display $displayId -f 0x14000000 -a android.intent.action.VIEW -d '$safeHttps' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
+            attempts.add("am start --user $uid --display $displayId -f 0x14000000 -a android.intent.action.VIEW -d '$safeHttps' -p $safePkg")
         }
 
+        var delivered = false
         for (cmd in attempts) {
-            val r = exec(cmd, timeoutMs = 8000L)
-            if (isAmStartOk(r)) return true
+            if (isAmStartOk(exec(cmd, timeoutMs = 8000L))) {
+                delivered = true
+                break
+            }
         }
-
-        if (displayId > 0) {
-            val noDisplayPrimary = exec("am start --user 0 -f 0x10008000 -a android.intent.action.VIEW -d '$primary' -p $safePkg")
-            if (isAmStartOk(noDisplayPrimary)) return true
+        if (delivered) {
+            Thread.sleep(750L)
+            enforceOnVirtualDisplay(context.packageName, safePkg, displayId)
         }
+        return delivered
+    }
 
-        val launcherRes = exec("monkey -p $safePkg -c android.intent.category.LAUNCHER 1")
-        return launcherRes.exitCode == 0
+    /**
+     * Opens Roblox on Display 0 explicitly ONLY when the user clicks "Open App".
+     */
+    fun launchOnMainDisplayExplicit(packageName: String, userId: Int = 0): Boolean {
+        val safePkg = sanitizeShellArg(packageName)
+        if (safePkg.isBlank()) return false
+        val uid = userId.coerceAtLeast(0)
+        if (uid > 0) VirtualUserManager.ensureUserStarted(uid)
+        val resComp = exec("cmd package resolve-activity --brief --user $uid $safePkg 2>/dev/null | tail -n 1")
+        val component = resComp.output.lineSequence().lastOrNull()?.trim().orEmpty()
+        if (component.contains("/") && !component.contains("No activity", ignoreCase = true)) {
+            val res = exec("am start --user $uid --display 0 -f 0x10000000 -n '${sanitizeSingleQuote(component)}'", timeoutMs = 6000L)
+            if (isAmStartOk(res)) return true
+        }
+        return exec("monkey -p $safePkg -c android.intent.category.LAUNCHER 1", timeoutMs = 5000L).exitCode == 0
+    }
+
+    /**
+     * Display-0 Escape Guard: if Android relocated a Roblox task onto Display 0, move it back to VirtualDisplay
+     * and bring Kenshi back to Display 0 immediately.
+     */
+    fun enforceOnVirtualDisplay(managerPkg: String, targetPkg: String, targetDisplayId: Int) {
+        if (targetDisplayId <= 0 || targetPkg.isBlank()) return
+        val script = """
+            STACK_ID=${'$'}(dumpsys activity activities 2>/dev/null | awk '
+              /Display #0/ { d0=1 }
+              /Display #[1-9]/ { d0=0 }
+              d0 && /Stack #/ { s=${'$'}0; sub(/.*Stack #/, "", s); sub(/[: ].*/, "", s); curStack=s }
+              d0 && /Task displayId=0/ { curStack="" }
+              d0 && /$targetPkg/ && curStack != "" { print curStack; exit }
+            ')
+            if [ -n "${'$'}STACK_ID" ]; then
+              am display move-stack "${'$'}STACK_ID" $targetDisplayId >/dev/null 2>&1 || true
+              am start --display 0 -f 0x10020000 -n '$managerPkg/com.kenshi.multimanager.MainActivity' >/dev/null 2>&1 || true
+            fi
+        """.trimIndent()
+        exec(script, timeoutMs = 3000L)
     }
 
     fun sendExactTap(displayId: Int, x: Int, y: Int): Boolean {
@@ -409,11 +485,12 @@ object RootShell {
     /**
      * Optional GlobalBasicSettings_13.xml low-graphics patch (only run when user explicitly enables it).
      */
-    fun patchLowGraphicsXml(packageName: String) {
+    fun patchLowGraphicsXml(packageName: String, userId: Int = 0) {
         val safePkg = sanitizeShellArg(packageName)
         if (safePkg.isBlank()) return
+        val uid = userId.coerceAtLeast(0)
         val cmd = """
-            for base in "/data/data/$safePkg/files" "/data/user/0/$safePkg/files"; do
+            for base in "/data/user/$uid/$safePkg/files" "/data/data/$safePkg/files"; do
               for f in "${'$'}base/GlobalBasicSettings_13.xml" "${'$'}base/appData/GlobalBasicSettings_13.xml"; do
                 if [ -f "${'$'}f" ]; then
                   sed -i -E 's/(<int name="SavedQualityLevel">)[^<]*(<\/int>)/\11\2/g' "${'$'}f" 2>/dev/null || true

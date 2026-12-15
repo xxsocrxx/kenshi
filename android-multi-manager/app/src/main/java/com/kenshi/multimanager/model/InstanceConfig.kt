@@ -2,9 +2,9 @@ package com.kenshi.multimanager.model
 
 enum class LiveViewMode(val label: String, val spanCount: Int) {
     GRID("Grid", 2),
-    WALL("Kompak", 3),
-    LIST("Daftar", 1),
-    FOCUS("Fokus", 1)
+    WALL("Wall", 3),
+    LIST("List", 1),
+    FOCUS("Focus", 1)
 }
 
 enum class PerformanceProfile(
@@ -16,11 +16,11 @@ enum class PerformanceProfile(
     val virtualDpi: Int,
     val niceLevel: Int
 ) {
-    OFF("Tanpa Limit", 100, 0, 854, 480, 160, 0),
-    ULTRA_SAVER("Hemat AFK", 25, 1536, 480, 270, 115, 12),
-    BALANCED("Seimbang", 50, 2048, 640, 360, 140, 5),
-    PERFORMANCE("Performa", 80, 3584, 854, 480, 160, 0),
-    CUSTOM("Kustom", 50, 2048, 640, 360, 140, 4)
+    OFF("Unlimited", 100, 0, 854, 480, 160, 0),
+    ULTRA_SAVER("Eco", 25, 1536, 480, 270, 115, 12),
+    BALANCED("Balanced", 50, 2048, 640, 360, 140, 5),
+    PERFORMANCE("High", 80, 3584, 854, 480, 160, 0),
+    CUSTOM("Custom", 50, 2048, 640, 360, 140, 4)
 }
 
 data class TapPoint(
@@ -44,6 +44,7 @@ data class InstanceConfig(
     val id: String,
     val accountLabel: String,
     val packageName: String = "com.roblox.client",
+    val userId: Int = 0,
     val robloxUsername: String = "",
     val placeIdOrLink: String = "",
     val autoRejoin: Boolean = true,

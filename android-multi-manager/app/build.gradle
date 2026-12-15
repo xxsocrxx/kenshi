@@ -11,8 +11,28 @@ android {
         applicationId "com.kenshi.multimanager"
         minSdk 26
         targetSdk 31
-        versionCode 1
-        versionName "0.1.0-alpha"
+        versionCode 2
+        versionName "2.0.0"
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        clone {
+            dimension "edition"
+            applicationId "com.kenshi.multimanager"
+            resValue "string", "app_name", "Kenshi"
+            buildConfigField "boolean", "IS_VIRTUAL_EDITION", "false"
+            buildConfigField "int", "DAEMON_PORT", "27183"
+            buildConfigField "String", "DAEMON_NAME", '"kenshi_daemon"'
+        }
+        virtual {
+            dimension "edition"
+            applicationId "com.kenshi.virtual"
+            resValue "string", "app_name", "Kenshi Virtual"
+            buildConfigField "boolean", "IS_VIRTUAL_EDITION", "true"
+            buildConfigField "int", "DAEMON_PORT", "27184"
+            buildConfigField "String", "DAEMON_NAME", '"kenshi_vdaemon"'
+        }
     }
 
     buildTypes {
@@ -24,6 +44,7 @@ android {
 
     buildFeatures {
         viewBinding true
+        buildConfig true
     }
 
     compileOptions {

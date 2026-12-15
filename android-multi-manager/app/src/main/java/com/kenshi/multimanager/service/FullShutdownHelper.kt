@@ -40,11 +40,11 @@ object FullShutdownHelper {
                 val hasRoot = RootShell.isRootAvailable()
                 if (hasRoot) {
                     for (inst in instances) {
-                        for (pid in RootShell.getAllPids(inst.packageName)) {
+                        for (pid in RootShell.getAllPids(inst.packageName, inst.userId)) {
                             SystemTelemetry.ensureResumed(pid)
                         }
                         if (stopInstances) {
-                            RootShell.forceStop(inst.packageName)
+                            RootShell.forceStop(inst.packageName, inst.userId)
                             DaemonClient.releaseVirtualDisplay(inst.id)
                         }
                         SessionRuntimeState.runtimeById[inst.id] = InstanceRuntime(

@@ -29,14 +29,15 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.kenshi.multimanager.data.InstanceRepository
 import com.kenshi.multimanager.databinding.ActivityMainBinding
-import com.kenshi.multimanager.model.GlobalSettings
 import com.kenshi.multimanager.model.InstanceConfig
 import com.kenshi.multimanager.model.InstanceState
 import com.kenshi.multimanager.model.LiveViewMode
 import com.kenshi.multimanager.model.PerformanceProfile
 import com.kenshi.multimanager.model.TapPoint
 import com.kenshi.multimanager.root.DaemonClient
+import com.kenshi.multimanager.root.RobloxCookieInjector
 import com.kenshi.multimanager.root.RootShell
+import com.kenshi.multimanager.root.VirtualUserManager
 import com.kenshi.multimanager.service.FloatingReturnService
 import com.kenshi.multimanager.service.FullShutdownHelper
 import com.kenshi.multimanager.service.InstanceMonitorService
@@ -91,6 +92,17 @@ class MainActivity : AppCompatActivity() {
         repository = InstanceRepository(this)
         instances = repository.loadInstances()
 
+        if (BuildConfig.IS_VIRTUAL_EDITION) {
+            binding.tvHeaderTitle.text = "KENSHI VIRTUAL"
+            binding.navClones.text = "Virtual Slots"
+            binding.btnImportAllClones.text = "+ New Slot"
+            binding.btnEmptyScanClones.text = "Create Virtual Slot"
+            binding.tvEmptySubtitle.text = "Create an isolated virtual slot from your installed Roblox APK."
+        } else {
+            binding.tvHeaderTitle.text = "KENSHI"
+            binding.navClones.text = "Packages"
+        }
+
         instanceAdapter = InstanceAdapter(
             items = instances,
             viewMode = currentViewMode,
@@ -110,7 +122,7 @@ class MainActivity : AppCompatActivity() {
             },
             onTestTap = { inst ->
                 InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_TEST_TAP_ONE, inst.id)
-                Toast.makeText(this, "Tes ketukan dikirim ke ${inst.accountLabel}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Test tap sent to ${inst.accountLabel}", Toast.LENGTH_SHORT).show()
             },
             onTapMoved = { inst, tapPoint ->
                 repository.updateInstance(inst.id) { cur ->
@@ -118,7 +130,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 Toast.makeText(
                     this,
-                    "Titik Auto-Tap diset (${(tapPoint.xRatio * 100).toInt()}%, ${(tapPoint.yRatio * 100).toInt()}%)",
+                    "Tap target saved (${(tapPoint.xRatio * 100).toInt()}%, ${(tapPoint.yRatio * 100).toInt()}%)",
                     Toast.LENGTH_SHORT
                 ).show()
             },
@@ -128,7 +140,11 @@ class MainActivity : AppCompatActivity() {
         )
 
         cloneAdapter = CloneAppAdapter(emptyList()) { cloneApp ->
-            addInstanceFromClone(cloneApp)
+            if (BuildConfig.IS_VIRTUAL_EDITION) {
+                createAndAddVirtualSlot(cloneApp.packageName, cloneApp.appLabel)
+            } else {
+                addInstanceFromClone(cloneApp)
+            }
         }
 
         applyLayoutManager()
@@ -195,7 +211,7 @@ class MainActivity : AppCompatActivity() {
         refreshFocusChipsAndAdapter()
     }
 
-    // ==================== One-Time Gateway ====================
+    // ==================== One-Time System Setup Gateway ====================
 
     private fun evaluateInitialGateway() {
         if (repository.isGatewayCompleted() || instances.any { it.isRunning }) {
@@ -216,7 +232,7 @@ class MainActivity : AppCompatActivity() {
         gatewayVisible = false
         binding.layoutGateway.visibility = View.GONE
         InstanceMonitorService.startOrUpdate(this)
-        scanInstalledClones(autoImportIfEmpty = !repository.hasSavedInstances())
+        scanInstalledClones(autoImportIfEmpty = !repository.hasSavedInstances() && !BuildConfig.IS_VIRTUAL_EDITION)
         refreshLiveUi()
         startLiveFramePoller()
     }
@@ -247,13 +263,13 @@ class MainActivity : AppCompatActivity() {
         val batteryOk = isIgnoringBatteryOptimizations()
         val overlayOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
 
-        binding.tvGwBatteryStatus.text = if (batteryOk) "OK (Bebas)" else "DIBATASI"
+        binding.tvGwBatteryStatus.text = if (batteryOk) "OK" else "RESTRICTED"
         binding.tvGwBatteryStatus.setTextColor(
             Color.parseColor(if (batteryOk) "#10B981" else "#F59E0B")
         )
         binding.btnGwBatteryFix.visibility = if (batteryOk) View.GONE else View.VISIBLE
 
-        binding.tvGwOverlayStatus.text = if (overlayOk) "OK" else "OPSIONAL"
+        binding.tvGwOverlayStatus.text = if (overlayOk) "OK" else "OPTIONAL"
         binding.tvGwOverlayStatus.setTextColor(
             Color.parseColor(if (overlayOk) "#10B981" else "#94A3B8")
         )
@@ -265,7 +281,7 @@ class MainActivity : AppCompatActivity() {
             }
             val rootOk = RootShell.isRootAvailable(forceRefresh = forceRootRefresh)
             var vdOk = false
-            var vdDetail = "Menunggu izin Root..."
+            var vdDetail = "Waiting for root access..."
             if (rootOk) {
                 RootShell.applyMultiInstanceSystemTweaks()
                 val (ok, msg) = DaemonClient.testVirtualDisplayCapability(this)
@@ -278,18 +294,18 @@ class MainActivity : AppCompatActivity() {
                 SessionRuntimeState.daemonConnected = vdOk
 
                 if (rootOk) {
-                    binding.tvGwRootStatus.text = "OK (AKTIF)"
+                    binding.tvGwRootStatus.text = "OK (GRANTED)"
                     binding.tvGwRootStatus.setTextColor(Color.parseColor("#10B981"))
-                    binding.tvGwRootDetail.text = "Akses root aktif dan siap menjalankan engine Kenshi."
+                    binding.tvGwRootDetail.text = "Root access active and ready."
                 } else {
-                    binding.tvGwRootStatus.text = "BELUM AKTIF"
+                    binding.tvGwRootStatus.text = "DENIED"
                     binding.tvGwRootStatus.setTextColor(Color.parseColor("#EF4444"))
-                    binding.tvGwRootDetail.text = "Buka Settings Redfinger -> Root Permission -> izinkan Kenshi, lalu klik Cek Ulang Syarat."
+                    binding.tvGwRootDetail.text = "Enable Root Permission in Redfinger settings, then tap Recheck."
                 }
 
-                binding.tvGwVdStatus.text = if (vdOk) "SIAP" else if (rootOk) "FALLBACK" else "MENUNGGU"
+                binding.tvGwVdStatus.text = if (vdOk) "READY" else if (rootOk) "UNAVAILABLE" else "WAITING"
                 binding.tvGwVdStatus.setTextColor(
-                    Color.parseColor(if (vdOk) "#10B981" else if (rootOk) "#F59E0B" else "#94A3B8")
+                    Color.parseColor(if (vdOk) "#10B981" else if (rootOk) "#EF4444" else "#94A3B8")
                 )
                 binding.tvGwVdDetail.text = vdDetail
 
@@ -298,9 +314,9 @@ class MainActivity : AppCompatActivity() {
                     Color.parseColor(if (rootOk) "#10B981" else "#334155")
                 )
                 binding.btnGwEnterApp.text = if (rootOk) {
-                    "Masuk ke Aplikasi"
+                    "Continue"
                 } else {
-                    "Aktifkan Root Dulu Lalu Cek Ulang"
+                    "Grant Root Access First"
                 }
             }
         }
@@ -327,7 +343,7 @@ class MainActivity : AppCompatActivity() {
                 runCatching {
                     startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }.onFailure {
-                    Toast.makeText(this, "Buka Settings > Battery > Unrestricted", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Open Settings > Battery > Unrestricted", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -341,7 +357,7 @@ class MainActivity : AppCompatActivity() {
             )
             startActivity(intent)
         }.onFailure {
-            Toast.makeText(this, "Buka Pengaturan Android > Tampilkan di atas aplikasi lain", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Open Android Settings > Display over other apps", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -395,7 +411,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== View Mode & Fokus Selector ====================
+    // ==================== View Mode & Focus Selector ====================
 
     private fun setupViewModeTabs() {
         binding.tabGrid.setOnClickListener { switchViewMode(LiveViewMode.GRID) }
@@ -501,7 +517,7 @@ class MainActivity : AppCompatActivity() {
             val density = resources.displayMetrics.density
             val rvH = binding.rvInstances.height
             if (rvH > 0) {
-                val reservedPx = (128 * density).toInt()
+                val reservedPx = (118 * density).toInt()
                 val avail = (rvH - reservedPx).coerceIn((130 * density).toInt(), (360 * density).toInt())
                 instanceAdapter.setFocusPreviewMaxHeight(avail)
             }
@@ -519,10 +535,20 @@ class MainActivity : AppCompatActivity() {
     // ==================== Top Actions & Exit ====================
 
     private fun setupTopActions() {
-        binding.btnAddInstance.setOnClickListener { showConfigureDialog(null) }
+        binding.btnAddInstance.setOnClickListener {
+            if (BuildConfig.IS_VIRTUAL_EDITION) {
+                promptCreateVirtualSlot()
+            } else {
+                showConfigureDialog(null)
+            }
+        }
         binding.btnEmptyScanClones.setOnClickListener {
-            switchNavTab(NavTab.CLONES)
-            scanInstalledClones(autoImportIfEmpty = false)
+            if (BuildConfig.IS_VIRTUAL_EDITION) {
+                promptCreateVirtualSlot()
+            } else {
+                switchNavTab(NavTab.CLONES)
+                scanInstalledClones(autoImportIfEmpty = false)
+            }
         }
 
         binding.btnEcoPreview.setOnClickListener {
@@ -532,9 +558,9 @@ class MainActivity : AppCompatActivity() {
             startLiveFramePoller()
             refreshLiveUi()
             val msg = if (nextEco) {
-                "Mode Hemat Layar AKTIF (preview Grid berhenti, game tetap jalan 100%)"
+                "Eco mode ON (Grid preview paused)"
             } else {
-                "Mode Hemat Layar MATI (live preview aktif kembali)"
+                "Eco mode OFF (Live preview resumed)"
             }
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
@@ -542,13 +568,13 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnStartAll.setOnClickListener {
             if (instances.isEmpty()) {
-                Toast.makeText(this, "Tambahkan atau import APK Roblox dulu", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Add an instance first", Toast.LENGTH_SHORT).show()
                 switchNavTab(NavTab.CLONES)
                 return@setOnClickListener
             }
             if (instances.size == 1) {
                 InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_START_ALL)
-                Toast.makeText(this, "Menjalankan akun...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Starting instance...", Toast.LENGTH_SHORT).show()
             } else {
                 showSelectiveStartDialog()
             }
@@ -556,7 +582,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnStopAll.setOnClickListener {
             InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_STOP_ALL)
-            Toast.makeText(this, "Menghentikan semua akun...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Stopping all instances...", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnExitApp.setOnClickListener {
@@ -566,9 +592,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateEcoPreviewButtonStyle() {
         val active = SessionRuntimeState.ecoPreviewPaused
-        binding.btnEcoPreview.text = if (active) "Hemat Layar: AKTIF" else "Hemat Layar: MATI"
+        binding.btnEcoPreview.text = if (active) "Eco: ON" else "Eco: OFF"
         binding.btnEcoPreview.backgroundTintList = ColorStateList.valueOf(
             Color.parseColor(if (active) "#0F766E" else "#1E293B")
+        )
+        binding.btnEcoPreview.setTextColor(
+            Color.parseColor(if (active) "#FFFFFF" else "#CBD5E1")
         )
     }
 
@@ -582,41 +611,41 @@ class MainActivity : AppCompatActivity() {
         val checked = BooleanArray(currentList.size) { true }
 
         AlertDialog.Builder(this)
-            .setTitle("Pilih Akun yang Mau Dijalankan")
+            .setTitle("Start Instances")
             .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                 checked[which] = isChecked
             }
-            .setPositiveButton("Jalankan Terpilih") { _, _ ->
+            .setPositiveButton("Start Selected") { _, _ ->
                 val chosenIds = ArrayList<String>()
                 for (i in currentList.indices) {
                     if (checked[i]) chosenIds.add(currentList[i].id)
                 }
                 if (chosenIds.isEmpty()) {
-                    Toast.makeText(this, "Pilih minimal 1 akun", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "No instance selected", Toast.LENGTH_SHORT).show()
                 } else {
                     InstanceMonitorService.sendStartSelected(this, chosenIds)
-                    Toast.makeText(this, "Menjalankan ${chosenIds.size} akun bergantian...", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Starting ${chosenIds.size} instance(s)...", Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNeutralButton("Jalankan Semua") { _, _ ->
+            .setNeutralButton("Start All") { _, _ ->
                 InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_START_ALL)
-                Toast.makeText(this, "Menjalankan semua akun bergantian...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Starting all instances...", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Batal", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
     private fun showExitDialog() {
         AlertDialog.Builder(this)
-            .setTitle("Keluar dari Kenshi")
-            .setMessage("Pilih cara menutup aplikasi supaya tidak ada proses yang tertinggal:")
-            .setPositiveButton("Hentikan Semua Roblox & Keluar") { _, _ ->
+            .setTitle("Exit Kenshi")
+            .setMessage("Choose how to close the app:")
+            .setPositiveButton("Stop All & Exit") { _, _ ->
                 executeFullExit(stopInstances = true)
             }
-            .setNeutralButton("Tutup Aplikasi Saja") { _, _ ->
+            .setNeutralButton("Exit Manager Only") { _, _ ->
                 executeFullExit(stopInstances = false)
             }
-            .setNegativeButton("Batal", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -625,7 +654,7 @@ class MainActivity : AppCompatActivity() {
         frameScheduler.shutdownNow()
         touchExecutor.shutdownNow()
         bgExecutor.shutdownNow()
-        Toast.makeText(this, "Menutup Kenshi...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Shutting down...", Toast.LENGTH_SHORT).show()
         FullShutdownHelper.shutdownAndExit(this, stopInstances)
     }
 
@@ -671,18 +700,22 @@ class MainActivity : AppCompatActivity() {
             scanInstalledClones(autoImportIfEmpty = false)
         }
         binding.btnImportAllClones.setOnClickListener {
+            if (BuildConfig.IS_VIRTUAL_EDITION) {
+                promptCreateVirtualSlot()
+                return@setOnClickListener
+            }
             val robloxOnly = detectedApps.filter { it.isLikelyRoblox }
             if (robloxOnly.isEmpty()) {
-                Toast.makeText(this, "Tidak ada APK Roblox ditemukan. Tambah manual pakai '+ Akun'.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "No Roblox packages found. Tap + Add manually.", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             val added = importRobloxClones(robloxOnly)
-            Toast.makeText(this, "$added APK Roblox berhasil ditambahkan", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Imported $added Roblox package(s)", Toast.LENGTH_SHORT).show()
             switchNavTab(NavTab.SESSIONS)
         }
     }
 
-    // ==================== Touch-Safe Profile + CPU/RAM Helpers (Zero Spinners) ====================
+    // ==================== Touch-Safe Profile + CPU/RAM Helpers ====================
 
     private fun ramMbToProgress(mb: Int): Int =
         if (mb <= 0) 0 else (((mb - 1024 + 256) / 512) + 1).coerceIn(1, 15)
@@ -691,7 +724,7 @@ class MainActivity : AppCompatActivity() {
         if (progress <= 0) 0 else (1024 + (progress - 1) * 512).coerceIn(1024, 8192)
 
     private fun formatRamMb(mb: Int): String =
-        if (mb <= 0) "Tanpa Limit" else String.format(Locale.US, "%.1f GB (%d MB)", mb / 1024f, mb)
+        if (mb <= 0) "Unlimited" else String.format(Locale.US, "%.1f GB (%d MB)", mb / 1024f, mb)
 
     private fun bindTouchSafeProfileControls(
         btnSaver: Button,
@@ -730,14 +763,14 @@ class MainActivity : AppCompatActivity() {
 
         fun updateLabelsAndNotify(profile: PerformanceProfile, cpuCap: Int, ramMb: Int) {
             tvCpuValue.text = when (profile) {
-                PerformanceProfile.OFF -> "Batas CPU: Tanpa Limit (100%)"
-                PerformanceProfile.CUSTOM -> "Batas CPU: $cpuCap% (Kustom)"
-                else -> "Batas CPU: $cpuCap% (${profile.label})"
+                PerformanceProfile.OFF -> "CPU Limit: Unlimited"
+                PerformanceProfile.CUSTOM -> "CPU Limit: $cpuCap% (Custom)"
+                else -> "CPU Limit: $cpuCap% (${profile.label})"
             }
             tvRamValue.text = when (profile) {
-                PerformanceProfile.OFF -> "Batas RAM: Tanpa Limit"
-                PerformanceProfile.CUSTOM -> "Batas RAM: ${formatRamMb(ramMb)} (Kustom)"
-                else -> "Batas RAM: ${formatRamMb(ramMb)} (${profile.label})"
+                PerformanceProfile.OFF -> "RAM Limit: Unlimited"
+                PerformanceProfile.CUSTOM -> "RAM Limit: ${formatRamMb(ramMb)} (Custom)"
+                else -> "RAM Limit: ${formatRamMb(ramMb)} (${profile.label})"
             }
             styleProfileButtons(profile)
             onStateChanged(profile, cpuCap, ramMb)
@@ -876,7 +909,7 @@ class MainActivity : AppCompatActivity() {
             repository.saveInstances(updated)
             instances = updated.toMutableList()
             refreshFocusChipsAndAdapter()
-            Toast.makeText(this, "Server & Rejoin diterapkan ke ${updated.size} akun!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Game settings applied to ${updated.size} instances", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnApplyLimiterToAll.setOnClickListener {
@@ -891,7 +924,7 @@ class MainActivity : AppCompatActivity() {
             repository.saveInstances(updated)
             instances = updated.toMutableList()
             refreshFocusChipsAndAdapter()
-            Toast.makeText(this, "Limiter diterapkan ke ${updated.size} akun!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Limiter applied to ${updated.size} instances", Toast.LENGTH_SHORT).show()
         }
 
         fun applyDpiTarget(targetDp: Int, isReset: Boolean = false) {
@@ -904,7 +937,7 @@ class MainActivity : AppCompatActivity() {
                 val (_, msg) = if (okRoot) {
                     RootShell.applySmallestWidthDp(if (isReset) 0 else targetDp)
                 } else {
-                    false to "Root belum aktif"
+                    false to "Root permission required"
                 }
                 runOnUiThread {
                     binding.tvDisplayTweaksStatus.text = msg
@@ -933,18 +966,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnPatchLowGfxAll.setOnClickListener {
-            val pkgs = repository.loadInstances().map { it.packageName }.distinct()
-            if (pkgs.isEmpty()) {
-                Toast.makeText(this, "Belum ada akun Roblox", Toast.LENGTH_SHORT).show()
+            val list = repository.loadInstances()
+            if (list.isEmpty()) {
+                Toast.makeText(this, "No instances configured", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             bgExecutor.execute {
                 if (RootShell.isRootAvailable()) {
-                    for (pkg in pkgs) {
-                        RootShell.patchLowGraphicsXml(pkg)
+                    for (inst in list) {
+                        RootShell.patchLowGraphicsXml(inst.packageName, inst.userId)
                     }
                     runOnUiThread {
-                        Toast.makeText(this, "Grafik XML diturunkan untuk ${pkgs.size} APK", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Low Graphics XML applied to ${list.size} instances", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -956,18 +989,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnTestRoot.setOnClickListener {
-            binding.tvRootDiagResult.text = "Mengecek akses Root & Engine..."
+            binding.tvRootDiagResult.text = "Checking Root & VirtualDisplay..."
             bgExecutor.execute {
                 val rootOk = RootShell.isRootAvailable(forceRefresh = true)
                 val (vdOk, vdMsg) = if (rootOk) {
                     DaemonClient.testVirtualDisplayCapability(this)
                 } else {
-                    false to "Root belum aktif"
+                    false to "Root permission denied"
                 }
                 val msg = if (rootOk) {
-                    "Root: AKTIF (uid=0) | $vdMsg"
+                    "Root: GRANTED (uid=0) | $vdMsg"
                 } else {
-                    "Root: DITOLAK — Aktifkan izin Root di pengaturan Redfinger."
+                    "Root: DENIED — Enable Root Permission in Redfinger settings."
                 }
                 runOnUiThread {
                     SessionRuntimeState.rootAvailable = rootOk
@@ -1003,11 +1036,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateDisplayTweaksLabels(oriMode: Int, swDp: Int) {
         val oriLabel = when (oriMode) {
-            2 -> "Kunci Miring"
-            1 -> "Kunci Tegak"
-            else -> "Otomatis"
+            2 -> "Landscape"
+            1 -> "Portrait"
+            else -> "Auto"
         }
-        binding.tvDisplayTweaksStatus.text = "Layar: $oriLabel • DPI Target: ${swDp}dp"
+        binding.tvDisplayTweaksStatus.text = "Orientation: $oriLabel • DPI: $swDp"
 
         styleChoiceGroup(
             listOf(
@@ -1076,7 +1109,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== Clones & Instance Actions ====================
+    // ==================== Clones & Virtual Slots ====================
 
     private fun scanInstalledClones(autoImportIfEmpty: Boolean) {
         bgExecutor.execute {
@@ -1085,12 +1118,16 @@ class MainActivity : AppCompatActivity() {
                 detectedApps = scanned
                 cloneAdapter.updateData(scanned)
                 val robloxCount = scanned.count { it.isLikelyRoblox }
-                binding.tvClonesSummary.text = "Ditemukan $robloxCount APK Roblox • ${scanned.size} app"
+                binding.tvClonesSummary.text = if (BuildConfig.IS_VIRTUAL_EDITION) {
+                    "Base APKs: $robloxCount Roblox found"
+                } else {
+                    "Found $robloxCount Roblox APK(s)"
+                }
 
                 if (autoImportIfEmpty && robloxCount > 0) {
                     val added = importRobloxClones(scanned.filter { it.isLikelyRoblox })
                     if (added > 0) {
-                        Toast.makeText(this, "Otomatis menambahkan $added APK Roblox", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Imported $added Roblox instance(s)", Toast.LENGTH_SHORT).show()
                     }
                 }
                 refreshLiveUi()
@@ -1098,19 +1135,103 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun promptCreateVirtualSlot() {
+        val robloxApps = detectedApps.filter { it.isLikelyRoblox }.ifEmpty { detectedApps }
+        if (robloxApps.isEmpty()) {
+            scanInstalledClones(autoImportIfEmpty = false)
+            Toast.makeText(this, "Scanning installed Roblox APK...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = robloxApps.map { "${it.appLabel} (${it.packageName})" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Create Virtual Slot From APK")
+            .setItems(labels) { _, which ->
+                val chosen = robloxApps[which]
+                createAndAddVirtualSlot(chosen.packageName, chosen.appLabel)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun createAndAddVirtualSlot(basePackageName: String, baseLabel: String) {
+        val current = repository.loadInstances()
+        val hasMainZero = current.any { it.packageName == basePackageName && it.userId == 0 }
+        if (!hasMainZero) {
+            val s = repository.loadGlobalSettings()
+            val idx = current.size + 1
+            val item = InstanceConfig(
+                id = "inst_${UUID.randomUUID().toString().take(8)}",
+                accountLabel = "Slot $idx ($baseLabel • Main)",
+                packageName = basePackageName,
+                userId = 0,
+                placeIdOrLink = s.defaultTargetLink,
+                autoRejoin = s.globalAutoRejoin,
+                scheduledRejoinMinutes = s.globalScheduledRejoinMin,
+                autoTapEnabled = false,
+                tapIntervalSec = s.globalTapIntervalSec,
+                antiAfkJumpSwipe = false,
+                cpuCapPercent = s.globalCpuCapPercent,
+                ramLimitMb = s.globalRamLimitMb,
+                performanceProfile = s.globalProfile
+            )
+            val updated = current.toMutableList().apply { add(item) }
+            repository.saveInstances(updated)
+            instances = updated
+            refreshLiveUi()
+            switchNavTab(NavTab.SESSIONS)
+            Toast.makeText(this, "Added Slot $idx (Main User)", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        Toast.makeText(this, "Creating isolated virtual user slot...", Toast.LENGTH_SHORT).show()
+        bgExecutor.execute {
+            val slotNum = current.size + 1
+            val (newUid, msg) = VirtualUserManager.createVirtualSlot(this, basePackageName, slotNum)
+            runOnUiThread {
+                if (newUid > 0) {
+                    val s = repository.loadGlobalSettings()
+                    val latest = repository.loadInstances().toMutableList()
+                    latest.add(
+                        InstanceConfig(
+                            id = "inst_${UUID.randomUUID().toString().take(8)}",
+                            accountLabel = "Slot $slotNum (Virtual #$newUid)",
+                            packageName = basePackageName,
+                            userId = newUid,
+                            placeIdOrLink = s.defaultTargetLink,
+                            autoRejoin = s.globalAutoRejoin,
+                            scheduledRejoinMinutes = s.globalScheduledRejoinMin,
+                            autoTapEnabled = false,
+                            tapIntervalSec = s.globalTapIntervalSec,
+                            antiAfkJumpSwipe = false,
+                            cpuCapPercent = s.globalCpuCapPercent,
+                            ramLimitMb = s.globalRamLimitMb,
+                            performanceProfile = s.globalProfile
+                        )
+                    )
+                    repository.saveInstances(latest)
+                    instances = latest
+                    refreshLiveUi()
+                    switchNavTab(NavTab.SESSIONS)
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun importRobloxClones(clones: List<InstalledCloneApp>): Int {
         val current = repository.loadInstances().toMutableList()
-        val existingPkgs = current.map { it.packageName }.toSet()
+        val existingKeys = current.map { "${it.userId}:${it.packageName}" }.toSet()
         val s = repository.loadGlobalSettings()
         var added = 0
         for (app in clones) {
-            if (existingPkgs.contains(app.packageName)) continue
+            if (existingKeys.contains("0:${app.packageName}")) continue
             val idx = current.size + 1
             current.add(
                 InstanceConfig(
                     id = "inst_${UUID.randomUUID().toString().take(8)}",
-                    accountLabel = "Akun $idx (${app.appLabel})",
+                    accountLabel = "Account $idx (${app.appLabel})",
                     packageName = app.packageName,
+                    userId = 0,
                     placeIdOrLink = s.defaultTargetLink,
                     autoRejoin = s.globalAutoRejoin,
                     scheduledRejoinMinutes = s.globalScheduledRejoinMin,
@@ -1138,8 +1259,9 @@ class MainActivity : AppCompatActivity() {
         val s = repository.loadGlobalSettings()
         val item = InstanceConfig(
             id = "inst_${UUID.randomUUID().toString().take(8)}",
-            accountLabel = "Akun $idx (${app.appLabel})",
+            accountLabel = "Account $idx (${app.appLabel})",
             packageName = app.packageName,
+            userId = 0,
             placeIdOrLink = s.defaultTargetLink,
             autoRejoin = s.globalAutoRejoin,
             scheduledRejoinMinutes = s.globalScheduledRejoinMin,
@@ -1155,7 +1277,7 @@ class MainActivity : AppCompatActivity() {
         instances = current
         refreshLiveUi()
         switchNavTab(NavTab.SESSIONS)
-        Toast.makeText(this, "Ditambahkan ${app.packageName}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Added ${app.packageName}", Toast.LENGTH_SHORT).show()
     }
 
     private fun toggleInstanceRun(target: InstanceConfig) {
@@ -1169,7 +1291,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun triggerRejoin(target: InstanceConfig) {
         InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_REJOIN_ONE, target.id)
-        Toast.makeText(this, "Rejoin ${target.accountLabel}...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Rejoining ${target.accountLabel}...", Toast.LENGTH_SHORT).show()
     }
 
     private fun jumpToInstance(target: InstanceConfig) {
@@ -1184,7 +1306,7 @@ class MainActivity : AppCompatActivity() {
         refreshLiveUi()
         Toast.makeText(
             this,
-            if (enabled) "Auto-Tap AKTIF! Geser lingkaran biru ke tombol game." else "Auto-Tap MATI.",
+            if (enabled) "Auto-Tap ON • Drag blue circle to set target" else "Auto-Tap OFF",
             Toast.LENGTH_SHORT
         ).show()
     }
@@ -1223,16 +1345,18 @@ class MainActivity : AppCompatActivity() {
             inst.isRunning && SessionRuntimeState.runtimeById[inst.id]?.state == InstanceState.IN_GAME
         }
         val activeCount = instances.count { it.isRunning }
-        val rootOkTag = if (SessionRuntimeState.rootAvailable) "ROOT OK" else "NO ROOT"
 
-        binding.tvHeaderBadge.text = "$inGameCount/$activeCount Aktif • $rootOkTag"
+        binding.tvHeaderBadge.text = "$inGameCount/$activeCount Active"
         binding.tvHeaderBadge.setTextColor(
             Color.parseColor(if (SessionRuntimeState.rootAvailable) "#34D399" else "#F87171")
         )
-        binding.tvRamMini.text = String.format(Locale.US, "RAM %.1f/%.0fG", tel.ramUsedGb, tel.ramTotalGb)
-        binding.pbRamMini.progress = tel.ramPercent.coerceIn(0, 100)
-        binding.tvCpuMini.text = "CPU ${tel.totalCpuPercent}%"
-        binding.pbCpuMini.progress = tel.totalCpuPercent.coerceIn(0, 100)
+        binding.tvHeaderTelemetry.text = String.format(
+            Locale.US,
+            "RAM %.1f/%.0fG • CPU %d%%",
+            tel.ramUsedGb,
+            tel.ramTotalGb,
+            tel.totalCpuPercent
+        )
 
         binding.layoutEmptySessions.visibility = if (instances.isEmpty()) View.VISIBLE else View.GONE
         binding.rvInstances.visibility = if (instances.isEmpty()) View.GONE else View.VISIBLE
@@ -1273,7 +1397,7 @@ class MainActivity : AppCompatActivity() {
         btnPickPackage.setOnClickListener {
             val arr = pkgList.toTypedArray()
             AlertDialog.Builder(this)
-                .setTitle("Pilih APK Roblox Clone")
+                .setTitle("Select Roblox Package")
                 .setItems(arr) { _, which ->
                     etCustomPkg.setText(arr[which])
                 }
@@ -1285,7 +1409,7 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 val parsed = RobloxLinkParser.parse(s?.toString())
-                tvParsedPreview.text = "Terdeteksi: ${parsed.displaySummary}"
+                tvParsedPreview.text = "Detected: ${parsed.displaySummary}"
             }
         })
 
@@ -1327,21 +1451,25 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val targetUid = existing?.userId ?: 0
         btnInjectCookie.setOnClickListener {
             val raw = etCookieInput.text.toString().trim()
             val targetPkg = etCustomPkg.text.toString().trim().ifEmpty { "com.roblox.client" }
             if (raw.isBlank()) {
-                Toast.makeText(this, "Tempel cookie .ROBLOSECURITY dulu", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Paste a .ROBLOSECURITY cookie first", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            val idx = raw.indexOf("_|WARNING:")
-            val cleanCookie = if (idx >= 0) raw.substring(idx).trim() else raw
+            val cleanCookie = RobloxCookieInjector.extractCookie(raw)
             val cb = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             cb.setPrimaryClip(ClipData.newPlainText("ROBLOSECURITY", cleanCookie))
+            btnInjectCookie.isEnabled = false
+            btnInjectCookie.text = "Injecting..."
             bgExecutor.execute {
-                val (_, msg) = RootShell.injectRobloxCookie(targetPkg, cleanCookie)
+                val (ok, msg) = RobloxCookieInjector.injectCookie(this, targetPkg, targetUid, cleanCookie)
                 runOnUiThread {
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    btnInjectCookie.isEnabled = true
+                    btnInjectCookie.text = "Inject Cookie"
+                    Toast.makeText(this, if (ok) "Success: $msg" else msg, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -1350,21 +1478,21 @@ class MainActivity : AppCompatActivity() {
             etAccount.setText(existing.accountLabel)
             etCustomPkg.setText(existing.packageName)
             etTarget.setText(existing.placeIdOrLink)
-            tvParsedPreview.text = "Terdeteksi: ${RobloxLinkParser.parse(existing.placeIdOrLink).displaySummary}"
+            tvParsedPreview.text = "Detected: ${RobloxLinkParser.parse(existing.placeIdOrLink).displaySummary}"
             swAutoRejoin.isChecked = existing.autoRejoin
         } else {
-            etAccount.setText("Akun ${instances.size + 1}")
+            etAccount.setText("Account ${instances.size + 1}")
             etCustomPkg.setText(pkgList.firstOrNull() ?: "com.roblox.client")
             etTarget.setText(g.defaultTargetLink)
-            tvParsedPreview.text = "Terdeteksi: ${RobloxLinkParser.parse(g.defaultTargetLink).displaySummary}"
+            tvParsedPreview.text = "Detected: ${RobloxLinkParser.parse(g.defaultTargetLink).displaySummary}"
             swAutoRejoin.isChecked = g.globalAutoRejoin
         }
 
         val builder = AlertDialog.Builder(this)
-            .setTitle(if (existing == null) "Tambah Akun Roblox" else "Atur ${existing.accountLabel}")
+            .setTitle(if (existing == null) "Add Instance" else "Edit ${existing.accountLabel}")
             .setView(dialogView)
-            .setPositiveButton("Simpan") { _, _ ->
-                val label = etAccount.text.toString().trim().ifEmpty { "Akun ${instances.size + 1}" }
+            .setPositiveButton("Save") { _, _ ->
+                val label = etAccount.text.toString().trim().ifEmpty { "Account ${instances.size + 1}" }
                 val pkg = etCustomPkg.text.toString().trim().ifEmpty { "com.roblox.client" }
                 val target = etTarget.text.toString().trim()
 
@@ -1372,6 +1500,7 @@ class MainActivity : AppCompatActivity() {
                     id = existing?.id ?: "inst_${UUID.randomUUID().toString().take(8)}",
                     accountLabel = label,
                     packageName = pkg,
+                    userId = existing?.userId ?: 0,
                     robloxUsername = existing?.robloxUsername.orEmpty(),
                     placeIdOrLink = target,
                     autoRejoin = swAutoRejoin.isChecked,
@@ -1388,7 +1517,7 @@ class MainActivity : AppCompatActivity() {
                     virtualDisplayId = existing?.virtualDisplayId ?: -1,
                     rejoinCount = existing?.rejoinCount ?: 0,
                     startedAtEpochMs = existing?.startedAtEpochMs ?: 0L,
-                    statusText = existing?.statusText ?: "Berhenti"
+                    statusText = existing?.statusText ?: "Stopped"
                 )
 
                 val current = repository.loadInstances().toMutableList()
@@ -1401,16 +1530,21 @@ class MainActivity : AppCompatActivity() {
                 repository.saveInstances(current)
                 refreshLiveUi()
             }
-            .setNegativeButton("Batal", null)
+            .setNegativeButton("Cancel", null)
 
         if (existing != null) {
-            builder.setNeutralButton("Hapus") { _, _ ->
+            builder.setNeutralButton("Delete") { _, _ ->
                 if (existing.isRunning) {
                     InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_STOP_ONE, existing.id)
                 }
                 val current = repository.loadInstances().filterNot { it.id == existing.id }
                 repository.saveInstances(current)
                 SessionRuntimeState.runtimeById.remove(existing.id)
+                if (existing.userId >= 10) {
+                    bgExecutor.execute {
+                        VirtualUserManager.removeVirtualSlot(existing.userId)
+                    }
+                }
                 refreshLiveUi()
             }
         }

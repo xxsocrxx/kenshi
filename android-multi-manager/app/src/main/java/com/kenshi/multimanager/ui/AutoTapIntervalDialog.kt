@@ -29,7 +29,7 @@ object AutoTapIntervalDialog {
         }
 
         val info = TextView(context).apply {
-            text = "Pilih jeda ketukan lingkaran target (1 - 900 detik):"
+            text = "Tap interval in seconds (1 - 900):"
             textSize = 12f
         }
         container.addView(info)
@@ -37,7 +37,7 @@ object AutoTapIntervalDialog {
         val etSeconds = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(inst.tapIntervalSec.toString())
-            hint = "Detik (contoh: 180)"
+            hint = "Seconds (e.g. 180)"
         }
         container.addView(etSeconds)
 
@@ -53,7 +53,7 @@ object AutoTapIntervalDialog {
         val presetValues = listOf(1, 3, 10, 60, 180)
         for (sec in presetValues) {
             val btn = Button(context).apply {
-                text = "${sec}d"
+                text = "${sec}s"
                 textSize = 11f
                 setPadding(4, 0, 4, 0)
                 val blp = LinearLayout.LayoutParams(0, (36 * density).toInt(), 1f)
@@ -66,17 +66,17 @@ object AutoTapIntervalDialog {
         container.addView(presetsRow)
 
         AlertDialog.Builder(context)
-            .setTitle("Interval Auto-Tap • ${inst.accountLabel}")
+            .setTitle("Tap Interval")
             .setView(container)
-            .setPositiveButton("Simpan") { _, _ ->
+            .setPositiveButton("Save") { _, _ ->
                 val sec = etSeconds.text.toString().toIntOrNull()?.coerceIn(1, 900) ?: inst.tapIntervalSec
                 repository.updateInstance(instanceId) { cur ->
                     cur.copy(tapIntervalSec = sec)
                 }
                 onUpdated()
-                Toast.makeText(context, "Interval diset ke $sec detik", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Interval set to ${sec}s", Toast.LENGTH_SHORT).show()
             }
-            .setNeutralButton("Salin ke Semua Akun") { _, _ ->
+            .setNeutralButton("Copy to All") { _, _ ->
                 val sec = etSeconds.text.toString().toIntOrNull()?.coerceIn(1, 900) ?: inst.tapIntervalSec
                 val pts = inst.tapPoints
                 val all = repository.loadInstances().map { cur ->
@@ -86,11 +86,11 @@ object AutoTapIntervalDialog {
                 onUpdated()
                 Toast.makeText(
                     context,
-                    "Posisi target & interval $sec dtk disalin ke ${all.size} akun",
+                    "Target & ${sec}s interval applied to ${all.size} instances",
                     Toast.LENGTH_SHORT
                 ).show()
             }
-            .setNegativeButton("Batal", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 }
