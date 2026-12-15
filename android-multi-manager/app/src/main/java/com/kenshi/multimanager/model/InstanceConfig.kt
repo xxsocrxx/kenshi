@@ -17,7 +17,7 @@ enum class PerformanceProfile(
     val niceLevel: Int
 ) {
     OFF("Unlimited", 100, 0, 854, 480, 160, 0),
-    ULTRA_SAVER("Eco", 25, 1536, 480, 270, 115, 12),
+    ULTRA_SAVER("Low", 25, 1536, 480, 270, 115, 12),
     BALANCED("Balanced", 50, 2048, 640, 360, 140, 5),
     PERFORMANCE("High", 80, 3584, 854, 480, 160, 0),
     CUSTOM("Custom", 50, 2048, 640, 360, 140, 4)

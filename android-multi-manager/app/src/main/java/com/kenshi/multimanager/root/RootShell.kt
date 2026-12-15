@@ -127,9 +127,9 @@ object RootShell {
     fun applyMultiInstanceSystemTweaks() {
         exec(
             """
-            settings put global enable_freeform_support 1
+            settings put global enable_freeform_support 0
+            settings put global force_desktop_mode_on_external_displays 0
             settings put global force_resizable_activities 1
-            settings put global force_desktop_mode_on_external_displays 1
             settings put global stay_on_while_plugged_in 7
             """.trimIndent(),
             timeoutMs = 5000L
@@ -158,7 +158,14 @@ object RootShell {
             done
         """.trimIndent()
         val res = exec(cmd, timeoutMs = 2500L)
-        return res.output.lineSequence().firstOrNull()?.trim()?.toIntOrNull() ?: -1
+        val found = res.output.lineSequence().firstOrNull()?.trim()?.toIntOrNull()
+        if (found != null && found > 0) return found
+        if (uid == 0) {
+            val pidofRes = exec("pidof $safePkg 2>/dev/null || true", timeoutMs = 2000L)
+            val pids = pidofRes.output.trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
+            if (pids.isNotEmpty()) return pids.minOrNull() ?: -1
+        }
+        return -1
     }
 
     fun getAllPids(packageName: String, userId: Int = 0): List<Int> {
@@ -267,37 +274,34 @@ object RootShell {
         forceStop(safePkg, uid)
         Thread.sleep(250L)
 
-        var ok = false
-        if (uid == 0) {
-            ok = DaemonClient.launchPackageOnDisplay(
-                context = context,
-                packageName = safePkg,
-                primaryUri = "",
-                fallbackHttpsUri = null,
-                displayId = displayId,
-                userId = uid
-            )
+        var ok = DaemonClient.launchPackageOnDisplay(
+            context = context,
+            packageName = safePkg,
+            primaryUri = "",
+            fallbackHttpsUri = null,
+            displayId = displayId,
+            userId = uid,
+            warm = false
+        )
+        if (ok) return true
+
+        val resComp = exec("cmd package resolve-activity --brief --user $uid $safePkg 2>/dev/null | tail -n 1")
+        val component = resComp.output.lineSequence().lastOrNull()?.trim().orEmpty()
+        val targetComp = if (component.contains("/") && !component.contains("No activity", ignoreCase = true)) {
+            sanitizeSingleQuote(component)
+        } else {
+            "$safePkg/com.roblox.client.startup.ActivitySplash"
         }
 
-        if (!ok) {
-            val resComp = exec("cmd package resolve-activity --brief --user $uid $safePkg 2>/dev/null | tail -n 1")
-            val component = resComp.output.lineSequence().lastOrNull()?.trim().orEmpty()
-            val targetComp = if (component.contains("/") && !component.contains("No activity", ignoreCase = true)) {
-                sanitizeSingleQuote(component)
-            } else {
-                "$safePkg/com.roblox.client.startup.ActivitySplash"
-            }
-
-            val attempts = listOf(
-                "am start --user $uid --display $displayId --windowingMode 1 -S -f 0x18008000 -n '$targetComp'",
-                "am start --user $uid --display $displayId -S -f 0x18008000 -n '$targetComp'",
-                "am start --user $uid --display $displayId -f 0x18008000 -n '$safePkg/com.roblox.client.ActivityNativeMain'"
-            )
-            for (cmd in attempts) {
-                if (isAmStartOk(exec(cmd, timeoutMs = 8000L))) {
-                    ok = true
-                    break
-                }
+        val attempts = listOf(
+            "am start --user $uid --display $displayId --windowingMode 1 -S -f 0x10008000 -n '$targetComp'",
+            "am start --user $uid --display $displayId -S -f 0x10008000 -n '$targetComp'",
+            "am start --user $uid --display $displayId -f 0x10008000 -n '$safePkg/com.roblox.client.ActivityNativeMain'"
+        )
+        for (cmd in attempts) {
+            if (isAmStartOk(exec(cmd, timeoutMs = 8000L))) {
+                ok = true
+                break
             }
         }
 
@@ -309,7 +313,8 @@ object RootShell {
     }
 
     /**
-     * Stage 2 warm game/private-server deep link delivery without CLEAR_TASK so MainGameActivity won't bounce.
+     * Stage 2 warm game/private-server deep link delivery via Daemon binder ActivityOptions first (zero Display-0 flash),
+     * falling back to shell am start + enforceOnVirtualDisplay only if daemon launch fails.
      */
     fun deliverDeepLinkOnDisplay(
         context: Context,
@@ -323,15 +328,29 @@ object RootShell {
         if (safePkg.isBlank()) return false
         val uid = userId.coerceAtLeast(0)
         val parsed = RobloxLinkParser.parse(targetInput)
-        val primary = sanitizeSingleQuote(parsed.primaryUri)
 
+        if (DaemonClient.launchPackageOnDisplay(
+                context = context,
+                packageName = safePkg,
+                primaryUri = parsed.primaryUri,
+                fallbackHttpsUri = parsed.fallbackHttpsUri,
+                displayId = displayId,
+                userId = uid,
+                warm = true
+            )
+        ) {
+            return true
+        }
+
+        val primary = sanitizeSingleQuote(parsed.primaryUri)
         val attempts = mutableListOf(
+            "am start --user $uid --display $displayId --windowingMode 1 -f 0x14000000 -a android.intent.action.VIEW -d '$primary' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'",
             "am start --user $uid --display $displayId -f 0x14000000 -a android.intent.action.VIEW -d '$primary' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'",
             "am start --user $uid --display $displayId -f 0x14000000 -a android.intent.action.VIEW -d '$primary' -p $safePkg"
         )
         parsed.fallbackHttpsUri?.let { httpsFallback ->
             val safeHttps = sanitizeSingleQuote(httpsFallback)
-            attempts.add("am start --user $uid --display $displayId -f 0x14000000 -a android.intent.action.VIEW -d '$safeHttps' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
+            attempts.add("am start --user $uid --display $displayId --windowingMode 1 -f 0x14000000 -a android.intent.action.VIEW -d '$safeHttps' -n '$safePkg/com.roblox.client.ActivityProtocolLaunch'")
             attempts.add("am start --user $uid --display $displayId -f 0x14000000 -a android.intent.action.VIEW -d '$safeHttps' -p $safePkg")
         }
 

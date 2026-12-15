@@ -23,7 +23,10 @@ object DaemonClient {
         val byPkg: Map<String, ProcScanEntry>
     )
 
-    private val PORT = BuildConfig.DAEMON_PORT
+    private val DISPLAY_PORT = BuildConfig.DAEMON_PORT
+    private val KERNEL_PORT = BuildConfig.DAEMON_PORT + 10
+    private val DISPLAY_NAME = BuildConfig.DAEMON_NAME
+    private val KERNEL_NAME = "${BuildConfig.DAEMON_NAME}_root"
     private val token: String = UUID.randomUUID().toString().replace("-", "")
     private val startLock = Any()
 
@@ -34,7 +37,7 @@ object DaemonClient {
         if (!forceRestart && ping()) return true
         synchronized(startLock) {
             if (!forceRestart && ping()) return true
-            if (forceRestart) {
+            if (forceRestart || !pingDisplay() || !pingKernel()) {
                 shutdownDaemon()
                 lastStartAttemptMs = 0L
             }
@@ -47,25 +50,34 @@ object DaemonClient {
                 context.packageManager.getApplicationInfo(context.packageName, 0).sourceDir
             }.getOrNull() ?: return false
 
-            val baseCmd = "CLASSPATH='$apkPath' app_process /system/bin --nice-name=${BuildConfig.DAEMON_NAME} " +
-                "com.kenshi.multimanager.root.RootDisplayDaemon $PORT $token >/dev/null 2>&1 &"
+            val displayCmd = "CLASSPATH='$apkPath' app_process /system/bin --nice-name=$DISPLAY_NAME " +
+                "com.kenshi.multimanager.root.RootDisplayDaemon $DISPLAY_PORT $token display >/dev/null 2>&1 &"
+            val kernelCmd = "CLASSPATH='$apkPath' app_process /system/bin --nice-name=$KERNEL_NAME " +
+                "com.kenshi.multimanager.root.RootDisplayDaemon $KERNEL_PORT $token kernel >/dev/null 2>&1 &"
 
-            RootShell.exec("su 1000 sh -c \"$baseCmd\" 2>/dev/null || $baseCmd", timeoutMs = 4000L)
-            for (i in 0 until 12) {
+            RootShell.exec("$displayCmd\n$kernelCmd", timeoutMs = 4500L)
+            for (i in 0 until 15) {
                 Thread.sleep(180L)
-                if (ping()) return true
+                if (pingDisplay() && pingKernel()) return true
             }
-            return false
+            return pingDisplay()
         }
     }
 
-    fun ping(): Boolean {
-        val obj = pingDetailed() ?: return false
-        return obj.optBoolean("ok", false)
+    fun pingDisplay(): Boolean {
+        val resp = getText("/ping", port = DISPLAY_PORT) ?: return false
+        return runCatching { JSONObject(resp).optBoolean("ok", false) }.getOrDefault(false)
     }
 
+    fun pingKernel(): Boolean {
+        val resp = getText("/ping", port = KERNEL_PORT) ?: return false
+        return runCatching { JSONObject(resp).optBoolean("ok", false) }.getOrDefault(false)
+    }
+
+    fun ping(): Boolean = pingDisplay() && pingKernel()
+
     fun pingDetailed(): JSONObject? {
-        val resp = getText("/ping") ?: return null
+        val resp = getText("/ping", port = DISPLAY_PORT) ?: return null
         return runCatching { JSONObject(resp) }.getOrNull()
     }
 
@@ -108,21 +120,26 @@ object DaemonClient {
         primaryUri: String,
         fallbackHttpsUri: String?,
         displayId: Int,
-        userId: Int = 0
+        userId: Int = 0,
+        warm: Boolean = false
     ): Boolean {
         if (!ensureRunning(context)) return false
-        val path = "/launch?pkg=${enc(packageName)}&uri=${enc(primaryUri)}&fallbackUri=${enc(fallbackHttpsUri.orEmpty())}&displayId=$displayId&userId=$userId"
-        val resp = getText(path, readTimeoutMs = 3500) ?: return false
+        val path = "/launch?pkg=${enc(packageName)}&uri=${enc(primaryUri)}&fallbackUri=${enc(fallbackHttpsUri.orEmpty())}" +
+            "&displayId=$displayId&userId=$userId&warm=${if (warm) "1" else "0"}"
+        val resp = getText(path, readTimeoutMs = 3500, port = DISPLAY_PORT) ?: return false
         return runCatching { JSONObject(resp).optBoolean("ok", false) }.getOrDefault(false)
     }
 
     fun releaseVirtualDisplay(instanceId: String) {
-        getText("/release?id=${enc(instanceId)}")
+        getText("/release?id=${enc(instanceId)}", port = DISPLAY_PORT)
     }
 
     fun scanProcesses(packages: List<String>): ProcScanSnapshot? {
         val pkgCsv = packages.distinct().filter { it.isNotBlank() }.joinToString(",")
-        val resp = getText("/proc_scan?pkgs=${enc(pkgCsv)}", readTimeoutMs = 1500) ?: return null
+        val q = "/proc_scan?pkgs=${enc(pkgCsv)}"
+        val resp = getText(q, readTimeoutMs = 1500, port = KERNEL_PORT)
+            ?: getText(q, readTimeoutMs = 1500, port = DISPLAY_PORT)
+            ?: return null
         return runCatching {
             val obj = JSONObject(resp)
             if (!obj.optBoolean("ok", false)) return null
@@ -173,24 +190,31 @@ object DaemonClient {
 
     fun setPidCpuCap(pid: Int, capPercent: Int) {
         if (pid <= 0) return
-        getText("/throttle?pid=$pid&cap=$capPercent")
+        val q = "/throttle?pid=$pid&cap=$capPercent"
+        if (getText(q, port = KERNEL_PORT) == null) {
+            getText(q, port = DISPLAY_PORT)
+        }
     }
 
     fun shutdownDaemon() {
-        runCatching { getText("/shutdown", readTimeoutMs = 600) }
-        RootShell.exec("pkill -9 -f ${BuildConfig.DAEMON_NAME} >/dev/null 2>&1 || true", timeoutMs = 2000L)
+        runCatching { getText("/shutdown", readTimeoutMs = 450, port = KERNEL_PORT) }
+        runCatching { getText("/shutdown", readTimeoutMs = 450, port = DISPLAY_PORT) }
+        RootShell.exec(
+            "pkill -9 -f $KERNEL_NAME >/dev/null 2>&1 || true; pkill -9 -f $DISPLAY_NAME >/dev/null 2>&1 || true",
+            timeoutMs = 2000L
+        )
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    private fun getText(pathAndQuery: String, readTimeoutMs: Int = 1400): String? {
-        val bytes = getBytes(pathAndQuery, readTimeoutMs) ?: return null
+    private fun getText(pathAndQuery: String, readTimeoutMs: Int = 1400, port: Int = DISPLAY_PORT): String? {
+        val bytes = getBytes(pathAndQuery, readTimeoutMs, port) ?: return null
         return String(bytes, Charsets.UTF_8)
     }
 
-    private fun getBytes(pathAndQuery: String, readTimeoutMs: Int = 1400): ByteArray? {
+    private fun getBytes(pathAndQuery: String, readTimeoutMs: Int = 1400, port: Int = DISPLAY_PORT): ByteArray? {
         val sep = if (pathAndQuery.contains('?')) '&' else '?'
-        val url = URL("http://127.0.0.1:$PORT$pathAndQuery${sep}token=$token")
+        val url = URL("http://127.0.0.1:$port$pathAndQuery${sep}token=$token")
         var conn: HttpURLConnection? = null
         return try {
             conn = (url.openConnection() as HttpURLConnection).apply {

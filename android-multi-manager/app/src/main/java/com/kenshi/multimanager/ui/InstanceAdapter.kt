@@ -120,7 +120,7 @@ class InstanceAdapter(
                 btnFocusRejoin.setOnClickListener { onRejoin(item) }
 
                 val portraitNow = rt.isPortrait || rt.frameHeight > rt.frameWidth
-                btnFocusRotate.text = if (portraitNow) "Portrait" else "Landscape"
+                btnFocusRotate.text = if (portraitNow) "Rotate (9:16)" else "Rotate (16:9)"
                 btnFocusRotate.setOnClickListener { onRotateInstance(item) }
 
                 btnFocusFullControl.setOnClickListener { onOpenFullControl(item) }

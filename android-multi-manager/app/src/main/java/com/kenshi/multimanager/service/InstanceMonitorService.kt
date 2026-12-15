@@ -248,7 +248,11 @@ class InstanceMonitorService : Service() {
 
             val procKey = "${inst.userId}:${inst.packageName}"
             val scannedEntry = procScan?.byPkg?.get(procKey)
-            val pid = scannedEntry?.pid ?: if (hasRoot && procScan == null) RootShell.getMainPid(inst.packageName, inst.userId) else -1
+            val pid = when {
+                scannedEntry != null && scannedEntry.pid > 0 -> scannedEntry.pid
+                hasRoot -> RootShell.getMainPid(inst.packageName, inst.userId)
+                else -> -1
+            }
             if (pid > 0) {
                 // Read-only log watcher on even ticks or while connecting (~7s interval in steady AFK)
                 val shouldPollLogs = hasRoot && (tickSeq % 2 == 0 || prevRt.state != InstanceState.IN_GAME)
@@ -341,7 +345,8 @@ class InstanceMonitorService : Service() {
                     profile = effectiveProfile,
                     cpuCapPercent = effectiveCpuCap,
                     ramLimitMb = effectiveRamLimitMb,
-                    measuredRamMb = procRamMb
+                    measuredRamMb = procRamMb,
+                    userId = inst.userId
                 )
 
                 if (hardOomTriggered && inst.autoRejoin && (now - prevRt.lastRejoinEpochMs) > 25_000L) {
@@ -372,16 +377,6 @@ class InstanceMonitorService : Service() {
                         curH = dh
                         curPortrait = targetPortrait
                         repository.updateInstance(inst.id) { cur -> cur.copy(virtualDisplayId = displayId) }
-                    }
-                } else if (displayId > 0 && SessionRuntimeState.daemonConnected && (inst.orientationMode == 1 || inst.orientationMode == 2)) {
-                    val desiredPortrait = inst.orientationMode == 1
-                    if (desiredPortrait != curPortrait) {
-                        val (rw, rh, rdpi) = computeDimensions(inst, desiredPortrait)
-                        if (DaemonClient.resizeVirtualDisplay(inst.id, rw, rh, rdpi)) {
-                            curW = rw
-                            curH = rh
-                            curPortrait = desiredPortrait
-                        }
                     }
                 }
 
@@ -444,8 +439,8 @@ class InstanceMonitorService : Service() {
                     displayId = displayId,
                     cpuPercent = procCpu,
                     ramUsedMb = procRamMb,
-                    frameWidth = frame?.width ?: curW,
-                    frameHeight = frame?.height ?: curH,
+                    frameWidth = curW,
+                    frameHeight = curH,
                     isPortrait = curPortrait,
                     detectedUsername = detectedUser,
                     state = nextState,
@@ -462,7 +457,7 @@ class InstanceMonitorService : Service() {
                 )
             } else {
                 val sinceLaunch = now - prevRt.lastLaunchEpochMs
-                if (prevRt.lastLaunchEpochMs > 0L && sinceLaunch < 16_000L) {
+                if (prevRt.lastLaunchEpochMs > 0L && sinceLaunch < 35_000L) {
                     SessionRuntimeState.runtimeById[inst.id] = prevRt.copy(
                         pid = -1,
                         cpuPercent = 0,
@@ -470,7 +465,7 @@ class InstanceMonitorService : Service() {
                         state = InstanceState.STARTING,
                         statusNote = "Starting (${sinceLaunch / 1000L}s)"
                     )
-                } else if (inst.autoRejoin && hasRoot && (now - prevRt.lastRejoinEpochMs) > 12_000L) {
+                } else if (inst.autoRejoin && hasRoot && (now - prevRt.lastRejoinEpochMs) > 20_000L) {
                     repository.updateInstance(inst.id) { cur ->
                         cur.copy(rejoinCount = cur.rejoinCount + 1, statusText = "Rejoining...")
                     }
@@ -652,7 +647,7 @@ class InstanceMonitorService : Service() {
             displayId = displayId
         )
 
-        // Stage 2: Warm deep-link delivery (6.5s later) without CLEAR_TASK so game join doesn't bounce
+        // Stage 2: Warm deep-link delivery (7.0s later) without CLEAR_TASK so game join doesn't bounce
         if (launched && targetLink.isNotBlank()) {
             worker.schedule({
                 if (!shuttingDown) {
@@ -667,7 +662,7 @@ class InstanceMonitorService : Service() {
                         )
                     }
                 }
-            }, 6500L, TimeUnit.MILLISECONDS)
+            }, 7000L, TimeUnit.MILLISECONDS)
         }
 
         val prevRt = SessionRuntimeState.runtimeById[inst.id] ?: InstanceRuntime(inst.id)

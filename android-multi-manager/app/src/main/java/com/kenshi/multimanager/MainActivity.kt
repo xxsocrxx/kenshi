@@ -158,7 +158,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         val initSettings = repository.loadGlobalSettings()
-        applyScreenOrientationMode(initSettings.screenOrientationMode)
+        applyAppOrientationFromSettings()
         if (initSettings.autoApplyDisplayTweaks) {
             bgExecutor.execute {
                 if (RootShell.isRootAvailable()) {
@@ -179,6 +179,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyAppOrientationFromSettings()
         stopService(Intent(this, FloatingReturnService::class.java))
         SessionRuntimeState.addListener(runtimeListener)
         instances = repository.loadInstances()
@@ -401,9 +402,9 @@ class MainActivity : AppCompatActivity() {
             val bmp = DaemonClient.fetchFrame(inst.id, thumbnail = useThumbnail) ?: continue
             SessionRuntimeState.runtimeById[inst.id] = rt.copy(
                 latestFrame = bmp,
-                frameWidth = bmp.width,
-                frameHeight = bmp.height,
-                isPortrait = bmp.height > bmp.width
+                frameWidth = if (!useThumbnail && bmp.width > 0) bmp.width else rt.frameWidth,
+                frameHeight = if (!useThumbnail && bmp.height > 0) bmp.height else rt.frameHeight,
+                isPortrait = if (bmp.width > 0 && bmp.height > 0) bmp.height > bmp.width else rt.isPortrait
             )
             runOnUiThread {
                 instanceAdapter.notifyFrameAt(idx)
@@ -524,11 +525,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyScreenOrientationMode(mode: Int) {
-        requestedOrientation = when (mode) {
-            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    private fun applyAppOrientationFromSettings() {
+        val mode = repository.loadGlobalSettings().screenOrientationMode
+        val desired = when (mode) {
             1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_USER
+        }
+        if (requestedOrientation != desired) {
+            requestedOrientation = desired
         }
     }
 
@@ -949,7 +954,7 @@ class MainActivity : AppCompatActivity() {
         fun applyOriSetting(mode: Int) {
             val cur = repository.loadGlobalSettings()
             repository.saveGlobalSettings(cur.copy(screenOrientationMode = mode))
-            applyScreenOrientationMode(mode)
+            applyAppOrientationFromSettings()
             updateDisplayTweaksLabels(mode, cur.targetSmallestWidthDp)
         }
 

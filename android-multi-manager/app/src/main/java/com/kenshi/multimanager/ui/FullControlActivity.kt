@@ -89,14 +89,14 @@ class FullControlActivity : AppCompatActivity() {
             initInst?.orientationMode == 1 -> true
             else -> false
         }
-        syncActivityOrientation(currentIsPortrait)
+        applyHostOrientationPreference()
 
         btnClose.setOnClickListener { finish() }
 
         btnRotate.setOnClickListener {
             currentIsPortrait = !currentIsPortrait
-            syncActivityOrientation(currentIsPortrait)
             InstanceMonitorService.sendCommand(this, InstanceMonitorService.ACTION_ROTATE_ONE, instanceId)
+            updateViewportFitBounds()
             updateHeaderAndFrame()
         }
 
@@ -182,6 +182,7 @@ class FullControlActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyHostOrientationPreference()
         applyImmersiveMode()
         SessionRuntimeState.activeFocusedInstanceId = instanceId
         startPoller()
@@ -219,13 +220,17 @@ class FullControlActivity : AppCompatActivity() {
         }
     }
 
-    private fun syncActivityOrientation(portrait: Boolean) {
-        if (lastAppliedPortraitOri == portrait) return
-        lastAppliedPortraitOri = portrait
-        requestedOrientation = if (portrait) {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    private fun applyHostOrientationPreference() {
+        val mode = repository.loadGlobalSettings().screenOrientationMode
+        val desired = when (mode) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_USER
+        }
+        val portraitFlag = mode == 1
+        if (lastAppliedPortraitOri != portraitFlag || requestedOrientation != desired) {
+            lastAppliedPortraitOri = portraitFlag
+            requestedOrientation = desired
         }
     }
 
@@ -274,9 +279,8 @@ class FullControlActivity : AppCompatActivity() {
         val rt: InstanceRuntime = SessionRuntimeState.runtimeById[instanceId] ?: InstanceRuntime(instanceId)
 
         val isPortraitFrame = rt.frameHeight > rt.frameWidth
-        if (lastAppliedPortraitOri == null) {
+        if (rt.frameWidth > 0 && rt.frameHeight > 0) {
             currentIsPortrait = isPortraitFrame
-            syncActivityOrientation(isPortraitFrame)
         }
 
         val userPart = inst.robloxUsername.ifBlank { rt.detectedUsername }
@@ -284,7 +288,7 @@ class FullControlActivity : AppCompatActivity() {
         val tapSummary = if (inst.autoTapEnabled) " • Tap #${rt.tapCount} (${rt.nextTapInSec}s)" else ""
         tvTitle.text = "$baseTitle • CPU ${rt.cpuPercent}%$tapSummary"
 
-        btnRotate.text = if (currentIsPortrait) "Portrait" else "Landscape"
+        btnRotate.text = if (currentIsPortrait) "Rotate (9:16)" else "Rotate (16:9)"
 
         btnAutoTap.text = if (inst.autoTapEnabled) "Auto-Tap: ON" else "Auto-Tap: OFF"
         btnAutoTap.backgroundTintList = ColorStateList.valueOf(

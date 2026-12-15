@@ -74,7 +74,8 @@ object SystemTelemetry {
         profile: PerformanceProfile,
         cpuCapPercent: Int,
         ramLimitMb: Int,
-        measuredRamMb: Int
+        measuredRamMb: Int,
+        userId: Int = 0
     ): Boolean {
         if (pid <= 0) return false
         val effectiveCpuCap = if (profile == PerformanceProfile.OFF) 100 else cpuCapPercent.coerceIn(10, 100)
@@ -128,8 +129,9 @@ object SystemTelemetry {
                     if (now - lastReclaim >= 20_000L) {
                         lastReclaimEpochForPid[pid] = now
                         val safePkg = packageName.replace(Regex("[^A-Za-z0-9._]"), "")
+                        val uid = userId.coerceAtLeast(0)
                         RootShell.exec(
-                            "am send-trim-memory --user 0 $safePkg RUNNING_CRITICAL >/dev/null 2>&1 || true; " +
+                            "am send-trim-memory --user $uid $safePkg RUNNING_CRITICAL >/dev/null 2>&1 || true; " +
                                 "echo all > /proc/$pid/reclaim 2>/dev/null || true",
                             timeoutMs = 2500L
                         )

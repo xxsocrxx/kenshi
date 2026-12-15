@@ -13,10 +13,12 @@ import android.hardware.input.InputManager
 import android.media.ImageReader
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.os.UserHandle
 import android.system.Os
 import android.system.OsConstants
 import android.view.InputDevice
@@ -85,6 +87,18 @@ object RootDisplayDaemon {
     fun main(args: Array<String>) {
         val port = args.getOrNull(0)?.toIntOrNull() ?: 27183
         authToken = args.getOrNull(1).orEmpty()
+        val mode = args.getOrNull(2)?.lowercase() ?: "display"
+
+        if (mode == "kernel") {
+            Thread({
+                runCpuLimiterLoop()
+            }, "KenshiCpuLimiter").apply {
+                isDaemon = true
+                start()
+            }
+            runHttpServer(port)
+            return
+        }
 
         if (Process.myUid() == 0) {
             runCatching {
@@ -99,13 +113,6 @@ object RootDisplayDaemon {
         Looper.prepareMainLooper()
         mainHandler = Handler(Looper.getMainLooper())
         initSystemContext()
-
-        Thread({
-            runCpuLimiterLoop()
-        }, "KenshiCpuLimiter").apply {
-            isDaemon = true
-            start()
-        }
 
         Thread({
             runHttpServer(port)
@@ -260,7 +267,8 @@ object RootDisplayDaemon {
                     val fallbackUri = query["fallbackUri"].orEmpty()
                     val displayId = query["displayId"]?.toIntOrNull() ?: 0
                     val userId = query["userId"]?.toIntOrNull() ?: 0
-                    val res = launchOnVirtualDisplay(pkg, uri, fallbackUri, displayId, userId)
+                    val warm = query["warm"] == "1"
+                    val res = launchOnVirtualDisplay(pkg, uri, fallbackUri, displayId, userId, warm)
                     writeJson(s.getOutputStream(), if (res.optBoolean("ok")) 200 else 500, res)
                 }
 
@@ -433,8 +441,6 @@ object RootDisplayDaemon {
         surface: Surface
     ): VirtualDisplay {
         val flagAttempts = intArrayOf(
-            1 or 8 or (1 shl 6) or (1 shl 7) or (1 shl 8) or (1 shl 9) or (1 shl 10),
-            1 or 8 or (1 shl 6) or (1 shl 7) or (1 shl 8) or (1 shl 10),
             1 or 8 or (1 shl 6) or (1 shl 8) or (1 shl 10),
             1 or 8 or (1 shl 8) or (1 shl 10),
             1 or 8 or (1 shl 6),
@@ -458,46 +464,84 @@ object RootDisplayDaemon {
         uriStr: String,
         fallbackUriStr: String,
         displayId: Int,
-        userId: Int
+        userId: Int,
+        warm: Boolean = false
     ): JSONObject {
         val ctx = systemContext ?: return JSONObject().put("ok", false).put("error", "no_system_ctx")
         if (pkg.isBlank()) return JSONObject().put("ok", false).put("error", "empty_pkg")
-        if (userId > 0 || displayId <= 0) {
-            return JSONObject().put("ok", false).put("error", "use_am_start_user")
+        if (displayId <= 0) {
+            return JSONObject().put("ok", false).put("error", "invalid_display_id")
         }
 
         val candidates = mutableListOf<Intent>()
         val pm = ctx.packageManager
 
-        if (uriStr.isNotBlank() && uriStr != "roblox://navigation/home") {
-            val viewPrimary = Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
-                setPackage(pkg)
+        if (warm) {
+            if (uriStr.isBlank()) {
+                return JSONObject().put("ok", false).put("error", "empty_warm_uri")
             }
-            if (pm.queryIntentActivities(viewPrimary, 0).isNotEmpty()) {
-                candidates.add(viewPrimary)
-            } else {
+            candidates.add(
+                Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+                    component = ComponentName(pkg, "com.roblox.client.ActivityProtocolLaunch")
+                }
+            )
+            candidates.add(
+                Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+                    setPackage(pkg)
+                }
+            )
+            if (fallbackUriStr.isNotBlank()) {
                 candidates.add(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+                    Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUriStr)).apply {
                         component = ComponentName(pkg, "com.roblox.client.ActivityProtocolLaunch")
                     }
                 )
-            }
-            if (fallbackUriStr.isNotBlank()) {
                 candidates.add(
                     Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUriStr)).apply {
                         setPackage(pkg)
                     }
                 )
             }
-        }
-
-        pm.getLaunchIntentForPackage(pkg)?.let { candidates.add(it) }
-        candidates.add(
-            Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-                component = ComponentName(pkg, "com.roblox.client.startup.ActivitySplash")
+        } else {
+            if (uriStr.isNotBlank() && uriStr != "roblox://navigation/home") {
+                candidates.add(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+                        component = ComponentName(pkg, "com.roblox.client.ActivityProtocolLaunch")
+                    }
+                )
+                candidates.add(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+                        setPackage(pkg)
+                    }
+                )
+                if (fallbackUriStr.isNotBlank()) {
+                    candidates.add(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUriStr)).apply {
+                            component = ComponentName(pkg, "com.roblox.client.ActivityProtocolLaunch")
+                        }
+                    )
+                    candidates.add(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUriStr)).apply {
+                            setPackage(pkg)
+                        }
+                    )
+                }
+            } else {
+                pm.getLaunchIntentForPackage(pkg)?.let { candidates.add(it) }
+                candidates.add(
+                    Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_LAUNCHER)
+                        component = ComponentName(pkg, "com.roblox.client.startup.LauncherAliasMain")
+                    }
+                )
+                candidates.add(
+                    Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_LAUNCHER)
+                        component = ComponentName(pkg, "com.roblox.client.startup.ActivitySplash")
+                    }
+                )
             }
-        )
+        }
 
         val options = ActivityOptions.makeBasic()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && displayId > 0) {
@@ -509,23 +553,53 @@ object RootDisplayDaemon {
         }
         val optsBundle = options.toBundle()
 
+        val flags = if (warm) {
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION
+        } else {
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION
+        }
+
         var errMsg = "no_intent_launched"
         for (intent in candidates) {
-            intent.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TASK or
-                    Intent.FLAG_ACTIVITY_NO_ANIMATION
-            )
+            intent.addFlags(flags)
             try {
-                ctx.startActivity(intent, optsBundle)
-                return JSONObject().put("ok", true).put("displayId", displayId)
+                startActivityOnDisplayForUser(ctx, intent, optsBundle, userId)
+                return JSONObject().put("ok", true).put("displayId", displayId).put("warm", warm)
             } catch (t: Throwable) {
                 errMsg = "${t.javaClass.simpleName}: ${t.message}"
             }
         }
-        lastError = "launch failed ($pkg -> display $displayId): $errMsg"
+        lastError = "launch failed ($pkg -> display $displayId, user $userId, warm=$warm): $errMsg"
         return JSONObject().put("ok", false).put("error", errMsg)
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun startActivityOnDisplayForUser(
+        ctx: Context,
+        intent: Intent,
+        optsBundle: Bundle?,
+        userId: Int
+    ) {
+        if (userId <= 0) {
+            ctx.startActivity(intent, optsBundle)
+            return
+        }
+        val userHandle = runCatching {
+            UserHandle::class.java.getMethod("of", Int::class.javaPrimitiveType).invoke(null, userId) as UserHandle
+        }.getOrElse {
+            UserHandle::class.java.getConstructor(Int::class.javaPrimitiveType).newInstance(userId)
+        }
+        val startAsUser = Context::class.java.getMethod(
+            "startActivityAsUser",
+            Intent::class.java,
+            Bundle::class.java,
+            UserHandle::class.java
+        )
+        startAsUser.invoke(ctx, intent, optsBundle, userHandle)
     }
 
     private fun releaseDisplay(id: String) {
@@ -684,6 +758,10 @@ object RootDisplayDaemon {
     }
 
     private fun readProcUserId(pid: Int): Int {
+        runCatching {
+            val uid = Os.stat("/proc/$pid").st_uid
+            return (uid / 100000).coerceAtLeast(0)
+        }
         return runCatching {
             val text = File("/proc/$pid/status").readText()
             for (line in text.lineSequence()) {
