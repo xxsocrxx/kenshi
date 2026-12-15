@@ -16,21 +16,25 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.kenshi.multimanager.MainActivity
 import com.kenshi.multimanager.R
+import com.kenshi.multimanager.data.AccountRepository
 import com.kenshi.multimanager.data.InstanceRepository
 import com.kenshi.multimanager.model.InstanceConfig
 import com.kenshi.multimanager.model.InstanceState
 import com.kenshi.multimanager.model.PerformanceProfile
 import com.kenshi.multimanager.root.DaemonClient
+import com.kenshi.multimanager.root.DisplaySurfaceBridge
 import com.kenshi.multimanager.root.LogEventType
+import com.kenshi.multimanager.root.RobloxCookieInjector
 import com.kenshi.multimanager.root.RobloxLogWatcher
 import com.kenshi.multimanager.root.RootShell
 import com.kenshi.multimanager.root.SystemTelemetry
+import com.kenshi.multimanager.util.DiscordWebhookSender
+import com.kenshi.multimanager.util.SessionLogger
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.random.Random
 
 class InstanceMonitorService : Service() {
 
@@ -39,6 +43,7 @@ class InstanceMonitorService : Service() {
     private val actionExecutor = Executors.newSingleThreadExecutor()
 
     private lateinit var repository: InstanceRepository
+    private lateinit var accountRepository: AccountRepository
     private var wakeLock: PowerManager.WakeLock? = null
     private var monitorFuture: ScheduledFuture<*>? = null
 
@@ -51,15 +56,20 @@ class InstanceMonitorService : Service() {
     @Volatile
     private var shuttingDown = false
 
+    @Volatile
+    private var lastBoostedFocusId: String? = null
+
     private var tickSeq = 0
 
     override fun onCreate() {
         super.onCreate()
+        SessionLogger.init(this)
         repository = InstanceRepository(this)
+        accountRepository = AccountRepository(this)
         ensureChannel()
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KenshiMultiManager::MonitorLock").apply {
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Kenshi::MonitorLock").apply {
             setReferenceCounted(false)
         }
 
@@ -117,6 +127,13 @@ class InstanceMonitorService : Service() {
                 val id = intent.getStringExtra(EXTRA_INSTANCE_ID).orEmpty()
                 if (id.isNotBlank()) actionExecutor.execute { handleTestTapOne(id) }
             }
+            ACTION_INSTANT_FOCUS -> {
+                val id = intent.getStringExtra(EXTRA_INSTANCE_ID).orEmpty()
+                if (id.isNotBlank()) {
+                    val pid = SessionRuntimeState.runtimeById[id]?.pid ?: -1
+                    if (pid > 0) DaemonClient.instantFocusBoost(pid)
+                }
+            }
         }
 
         ensureMonitorLoopRunning()
@@ -172,7 +189,7 @@ class InstanceMonitorService : Service() {
             if (!shuttingDown) {
                 runCatching { tickMonitor() }
             }
-        }, 800L, 3500L, TimeUnit.MILLISECONDS)
+        }, 800L, 2500L, TimeUnit.MILLISECONDS)
     }
 
     private fun computeDimensions(inst: InstanceConfig, portrait: Boolean): Triple<Int, Int, Int> {
@@ -190,16 +207,14 @@ class InstanceMonitorService : Service() {
         val now = System.currentTimeMillis()
         val anyRunning = list.any { it.isRunning }
 
-        if (anyRunning) {
-            acquireWakeLock()
-        } else {
-            releaseWakeLock()
-        }
+        if (anyRunning) acquireWakeLock() else releaseWakeLock()
 
         val hasRoot = RootShell.isRootAvailable()
         SessionRuntimeState.rootAvailable = hasRoot
         if (hasRoot && anyRunning && !DaemonClient.ping()) {
             SessionRuntimeState.daemonConnected = DaemonClient.ensureRunning(this)
+        } else if (hasRoot && !anyRunning && !SessionRuntimeState.daemonConnected) {
+            SessionRuntimeState.daemonConnected = DaemonClient.pingDisplay()
         }
 
         val runningKeys = list.filter { it.isRunning }.map { "${it.userId}:${it.packageName}" }
@@ -213,12 +228,22 @@ class InstanceMonitorService : Service() {
         var inGameCount = 0
         val focusedId = SessionRuntimeState.activeFocusedInstanceId
         val focusedIsRunning = focusedId != null && list.any { it.id == focusedId && it.isRunning }
+
+        if (focusedId != lastBoostedFocusId) {
+            lastBoostedFocusId = focusedId
+            if (focusedId != null && settings.focusBoostEnabled) {
+                val fPid = SessionRuntimeState.runtimeById[focusedId]?.pid ?: -1
+                if (fPid > 0) DaemonClient.instantFocusBoost(fPid)
+            }
+        }
+
         val anyBooting = list.any { instItem ->
             if (!instItem.isRunning) return@any false
             val rt = SessionRuntimeState.runtimeById[instItem.id]
             val st = rt?.state
             val inGrace = rt != null && rt.lastLaunchEpochMs > 0L && (now - rt.lastLaunchEpochMs) < 40_000L
             inGrace || st == InstanceState.STARTING ||
+                st == InstanceState.ON_HOME ||
                 st == InstanceState.JOINING ||
                 st == InstanceState.REJOINING ||
                 st == InstanceState.TELEPORTING
@@ -229,10 +254,12 @@ class InstanceMonitorService : Service() {
 
             if (!inst.isRunning) {
                 if (prevRt.state != InstanceState.STOPPED) {
+                    DisplaySurfaceBridge.clearUiFps(inst.id)
                     SessionRuntimeState.runtimeById[inst.id] = prevRt.copy(
                         pid = -1,
                         cpuPercent = 0,
                         ramUsedMb = 0,
+                        fps = 0,
                         state = InstanceState.STOPPED,
                         isAutoTapping = false,
                         nextTapInSec = 0,
@@ -253,23 +280,68 @@ class InstanceMonitorService : Service() {
                 hasRoot -> RootShell.getMainPid(inst.packageName, inst.userId)
                 else -> -1
             }
+
             if (pid > 0) {
-                // Read-only log watcher on even ticks or while connecting (~7s interval in steady AFK)
                 val shouldPollLogs = hasRoot && (tickSeq % 2 == 0 || prevRt.state != InstanceState.IN_GAME)
                 val logRes = if (shouldPollLogs) {
                     RobloxLogWatcher.pollLogEvent(inst.packageName, pid, inst.userId)
                 } else {
-                    com.kenshi.multimanager.root.LogPollResult(LogEventType.NONE)
+                    com.kenshi.multimanager.root.LogPollResult(LogEventType.NONE, placeId = prevRt.currentPlaceId)
+                }
+
+                if (logRes.event == LogEventType.UPDATE_REQUIRED) {
+                    if (prevRt.state != InstanceState.UPDATE_REQUIRED) {
+                        SessionLogger.log(inst.accountLabel, "Roblox update required — pausing auto-rejoin")
+                        DiscordWebhookSender.sendEventAsync(
+                            settings.discordWebhookUrl,
+                            "${inst.accountLabel}: Update Required",
+                            "Roblox refused to join and needs an update.",
+                            0xF59E0B
+                        )
+                    }
+                    SessionRuntimeState.runtimeById[inst.id] = prevRt.copy(
+                        pid = pid,
+                        state = InstanceState.UPDATE_REQUIRED,
+                        isAutoTapping = false,
+                        nextTapInSec = 0,
+                        lastLogReason = "Update Roblox",
+                        statusNote = "Update Roblox"
+                    )
+                    continue
+                }
+
+                val discoveredPlace = logRes.placeId.ifBlank { prevRt.currentPlaceId }
+                val placeChanged = discoveredPlace.isNotBlank() && discoveredPlace != prevRt.currentPlaceId
+                val nextPlaceEnteredAtMs = if (placeChanged || prevRt.placeEnteredAtMs == 0L) now else prevRt.placeEnteredAtMs
+                val nextHasTeleported = prevRt.hasTeleportedYet || logRes.event == LogEventType.TELEPORTING || (prevRt.currentPlaceId.isNotBlank() && placeChanged)
+                if (placeChanged && discoveredPlace != inst.lastKnownPlaceId) {
+                    repository.updateInstance(inst.id) { cur -> cur.copy(lastKnownPlaceId = discoveredPlace) }
                 }
 
                 if (logRes.event == LogEventType.DISCONNECTED &&
                     inst.autoRejoin &&
                     (now - prevRt.lastRejoinEpochMs) > 15_000L
                 ) {
+                    SessionLogger.log(inst.accountLabel, "Disconnected (${logRes.reason}) -> Rejoining")
+                    DiscordWebhookSender.sendEventAsync(
+                        settings.discordWebhookUrl,
+                        "${inst.accountLabel} Disconnected",
+                        "Reason: ${logRes.reason}\nAction: Auto-rejoining now.",
+                        0xEF4444
+                    )
+                    val nextRejoinPlace = if (inst.rejoinLastPlace &&
+                        !logRes.reason.contains("279") &&
+                        !logRes.reason.contains("Failed") &&
+                        discoveredPlace.isNotBlank()
+                    ) {
+                        discoveredPlace
+                    } else {
+                        null
+                    }
                     repository.updateInstance(inst.id) { cur ->
                         cur.copy(rejoinCount = cur.rejoinCount + 1, statusText = "${logRes.reason} -> Rejoin")
                     }
-                    handleStartOne(inst.id, isRejoin = true)
+                    handleStartOne(inst.id, isRejoin = true, rejoinOverridePlaceId = nextRejoinPlace)
                     continue
                 }
 
@@ -284,13 +356,12 @@ class InstanceMonitorService : Service() {
                         if (nextTeleportSince == 0L) nextTeleportSince = now
                         InstanceState.TELEPORTING
                     }
-                    LogEventType.DISCONNECTED -> {
-                        InstanceState.DISCONNECTED
-                    }
+                    LogEventType.DISCONNECTED -> InstanceState.DISCONNECTED
+                    LogEventType.UPDATE_REQUIRED -> InstanceState.UPDATE_REQUIRED
                     LogEventType.NONE -> when (prevRt.state) {
                         InstanceState.IN_GAME -> InstanceState.IN_GAME
                         InstanceState.TELEPORTING -> {
-                            if (nextTeleportSince > 0L && (now - nextTeleportSince) > 20_000L) {
+                            if (nextTeleportSince > 0L && (now - nextTeleportSince) > 18_000L) {
                                 nextTeleportSince = 0L
                                 InstanceState.IN_GAME
                             } else {
@@ -299,9 +370,14 @@ class InstanceMonitorService : Service() {
                         }
                         else -> {
                             val sinceLaunch = now - prevRt.lastLaunchEpochMs
+                            val hasTarget = inst.placeIdOrLink.ifBlank { settings.defaultTargetLink }.isNotBlank()
                             when {
-                                prevRt.lastLaunchEpochMs > 0L && sinceLaunch > 22_000L -> InstanceState.IN_GAME
-                                prevRt.lastLaunchEpochMs > 0L && sinceLaunch > 4_000L -> InstanceState.JOINING
+                                prevRt.lastLaunchEpochMs > 0L && sinceLaunch > 22_000L -> {
+                                    if (hasTarget) InstanceState.IN_GAME else InstanceState.ON_HOME
+                                }
+                                prevRt.lastLaunchEpochMs > 0L && sinceLaunch > 4_000L -> {
+                                    if (hasTarget) InstanceState.JOINING else InstanceState.ON_HOME
+                                }
                                 else -> InstanceState.STARTING
                             }
                         }
@@ -315,27 +391,27 @@ class InstanceMonitorService : Service() {
                 val procCpu = scannedEntry?.cpuPercent ?: SystemTelemetry.readProcessCpuPercent(pid)
                 val procRamMb = scannedEntry?.ramMb ?: SystemTelemetry.readProcessRamMb(pid)
 
-                // Always-on Focus Boost + 40s Startup Grace Period
                 val inStartupGrace = prevRt.lastLaunchEpochMs > 0L && (now - prevRt.lastLaunchEpochMs) < 40_000L
                 val isBootingNow = inStartupGrace ||
                     nextState == InstanceState.STARTING ||
+                    nextState == InstanceState.ON_HOME ||
                     nextState == InstanceState.JOINING ||
                     nextState == InstanceState.REJOINING ||
                     nextState == InstanceState.TELEPORTING
                 val isFocused = focusedId == inst.id
-                val shouldThrottleBg = nextState == InstanceState.IN_GAME &&
-                    !isFocused &&
-                    (anyBooting || focusedIsRunning)
+                val applyFocusBoost = settings.focusBoostEnabled && isFocused
+                val shouldYieldForOther = (settings.focusBoostEnabled && (focusedIsRunning && !isFocused)) || (anyBooting && !isFocused)
 
-                val effectiveProfile = if (isBootingNow || isFocused) {
-                    PerformanceProfile.OFF
+                val effectiveProfile = if (isBootingNow || applyFocusBoost) {
+                    PerformanceProfile.PERFORMANCE
                 } else {
                     inst.performanceProfile
                 }
                 val effectiveCpuCap = when {
-                    isBootingNow || isFocused -> 100
-                    shouldThrottleBg -> min(inst.cpuCapPercent, 30)
-                    else -> inst.cpuCapPercent
+                    isBootingNow || applyFocusBoost -> 100
+                    shouldYieldForOther -> min(inst.cpuCapPercent, 25)
+                    settings.lowerHiddenCpu && !isFocused && settings.frameLimiterBg -> inst.cpuCapPercent
+                    else -> 100
                 }
                 val effectiveRamLimitMb = if (isBootingNow) 0 else inst.ramLimitMb
 
@@ -346,10 +422,12 @@ class InstanceMonitorService : Service() {
                     cpuCapPercent = effectiveCpuCap,
                     ramLimitMb = effectiveRamLimitMb,
                     measuredRamMb = procRamMb,
-                    userId = inst.userId
+                    userId = inst.userId,
+                    periodicRamTrimEnabled = settings.periodicRamTrim5Min
                 )
 
                 if (hardOomTriggered && inst.autoRejoin && (now - prevRt.lastRejoinEpochMs) > 25_000L) {
+                    SessionLogger.log(inst.accountLabel, "RAM limit exceeded (${procRamMb}MB) -> Restarting")
                     handleStartOne(inst.id, isRejoin = true)
                     continue
                 }
@@ -380,18 +458,32 @@ class InstanceMonitorService : Service() {
                     }
                 }
 
-                // Scheduled memory-refresh rejoin check
-                if (inst.scheduledRejoinMinutes > 0 && prevRt.startedAtEpochMs > 0L) {
+                val isUserActiveHere = isFocused || (now - prevRt.lastUserTouchEpochMs) < 30_000L
+
+                // Timed Auto-Restart (waits while user is watching/touching in Focus)
+                if (inst.scheduledRejoinMinutes > 0 && prevRt.startedAtEpochMs > 0L && !isUserActiveHere) {
                     val elapsedMs = now - prevRt.startedAtEpochMs
                     if (elapsedMs >= inst.scheduledRejoinMinutes * 60_000L &&
-                        (now - prevRt.lastRejoinEpochMs) > 20_000L
+                        (now - prevRt.lastRejoinEpochMs) > 25_000L
                     ) {
+                        SessionLogger.log(inst.accountLabel, "Timed restart (${inst.scheduledRejoinMinutes}m)")
                         handleStartOne(inst.id, isRejoin = true)
                         continue
                     }
                 }
 
-                // Pure exact target tapper (no jitter, no swipe, no Space jump)
+                // Stall Watch: restart if stuck in same place after a teleport beyond stallWatchMinutes
+                if (inst.stallWatchMinutes > 0 && nextHasTeleported && !isUserActiveHere && nextPlaceEnteredAtMs > 0L) {
+                    if ((now - nextPlaceEnteredAtMs) >= inst.stallWatchMinutes * 60_000L &&
+                        (now - prevRt.lastRejoinEpochMs) > 25_000L
+                    ) {
+                        SessionLogger.log(inst.accountLabel, "Stall watch triggered (${inst.stallWatchMinutes}m in same place)")
+                        handleStartOne(inst.id, isRejoin = true)
+                        continue
+                    }
+                }
+
+                // Safe Game-Aware Exact Target Auto-Clicker
                 val freshConfig = repository.loadInstances().find { it.id == inst.id } ?: inst
                 var nextLastTap = prevRt.lastTapEpochMs
                 var nextLastAutoTap = prevRt.lastAutoTapAtMs
@@ -402,8 +494,19 @@ class InstanceMonitorService : Service() {
                 var remainingSec = (((intervalMs - (now - effectiveLastTap)).coerceAtLeast(0L) + 999L) / 1000L).toInt()
                 val userTouchCooldown = (now - prevRt.lastUserTouchEpochMs) < 8000L
 
+                val stateAllowsTap = if (freshConfig.tapOnlyInGame) {
+                    nextState == InstanceState.IN_GAME
+                } else {
+                    nextState != InstanceState.STOPPED && nextState != InstanceState.DISCONNECTED && nextState != InstanceState.UPDATE_REQUIRED
+                }
+                val placeMatchesLock = !settings.globalTapPlaceLock ||
+                    freshConfig.tapRecordedPlaceId.isBlank() ||
+                    discoveredPlace.isBlank() ||
+                    freshConfig.tapRecordedPlaceId == discoveredPlace
+
                 if (freshConfig.autoTapEnabled &&
-                    nextState == InstanceState.IN_GAME &&
+                    stateAllowsTap &&
+                    placeMatchesLock &&
                     !userTouchCooldown &&
                     (now - effectiveLastTap >= intervalMs)
                 ) {
@@ -423,36 +526,33 @@ class InstanceMonitorService : Service() {
                     }
                 }
 
-                val frame = if (!SessionRuntimeState.ecoPreviewPaused &&
-                    prevRt.latestFrame == null &&
-                    displayId > 0 &&
-                    SessionRuntimeState.daemonConnected
-                ) {
-                    DaemonClient.fetchFrame(inst.id, thumbnail = true)
-                } else {
-                    prevRt.latestFrame
-                }
+                val uiFps = DisplaySurfaceBridge.getMeasuredUiFps(inst.id)
+                val parkedFps = DaemonClient.latestParkedFpsBySlot[inst.id] ?: 0
+                val liveFps = if (uiFps > 0) uiFps else parkedFps
 
-                val boostBadge = if (isFocused) " • FOCUS 100%" else if (isBootingNow) " • BOOT 100%" else ""
+                val boostBadge = if (applyFocusBoost) " • FOCUS 100%" else if (isBootingNow) " • BOOT" else ""
                 SessionRuntimeState.runtimeById[inst.id] = prevRt.copy(
                     pid = pid,
                     displayId = displayId,
                     cpuPercent = procCpu,
                     ramUsedMb = procRamMb,
+                    fps = liveFps,
                     frameWidth = curW,
                     frameHeight = curH,
                     isPortrait = curPortrait,
                     detectedUsername = detectedUser,
+                    currentPlaceId = discoveredPlace,
+                    placeEnteredAtMs = nextPlaceEnteredAtMs,
+                    hasTeleportedYet = nextHasTeleported,
                     state = nextState,
                     isAutoTapping = freshConfig.autoTapEnabled,
                     lastTapEpochMs = nextLastTap,
                     tapCycleIndex = nextTapIndex,
                     tapCount = nextTapCount,
-                    nextTapInSec = if (freshConfig.autoTapEnabled && nextState == InstanceState.IN_GAME) remainingSec else 0,
+                    nextTapInSec = if (freshConfig.autoTapEnabled && stateAllowsTap) remainingSec else 0,
                     lastAutoTapAtMs = nextLastAutoTap,
                     teleportingSinceMs = nextTeleportSince,
                     lastLogReason = nextLogReason,
-                    latestFrame = frame,
                     statusNote = "${nextState.label} • CPU $procCpu%$boostBadge"
                 )
             } else {
@@ -462,10 +562,12 @@ class InstanceMonitorService : Service() {
                         pid = -1,
                         cpuPercent = 0,
                         ramUsedMb = 0,
+                        fps = 0,
                         state = InstanceState.STARTING,
                         statusNote = "Starting (${sinceLaunch / 1000L}s)"
                     )
                 } else if (inst.autoRejoin && hasRoot && (now - prevRt.lastRejoinEpochMs) > 20_000L) {
+                    SessionLogger.log(inst.accountLabel, "Process missing -> Auto-rejoining")
                     repository.updateInstance(inst.id) { cur ->
                         cur.copy(rejoinCount = cur.rejoinCount + 1, statusText = "Rejoining...")
                     }
@@ -476,8 +578,9 @@ class InstanceMonitorService : Service() {
                         pid = -1,
                         cpuPercent = 0,
                         ramUsedMb = 0,
+                        fps = 0,
                         state = if (hasRoot) InstanceState.ERROR else InstanceState.STARTING,
-                        statusNote = if (hasRoot) "Not running (Rejoin paused)" else "Root needed"
+                        statusNote = if (hasRoot) "Process offline" else "Root needed"
                     )
                 }
             }
@@ -510,9 +613,7 @@ class InstanceMonitorService : Service() {
         }
         postUiRefresh()
 
-        val minWaitMs = 4000L
-        val maxWaitMs = max(settings.staggerDelaySec.coerceIn(3, 60), 25) * 1000L
-
+        val staggerMs = settings.staggerDelaySec.coerceIn(5, 60) * 1000L
         for ((index, item) in list.withIndex()) {
             if (cancelStaggerFlag || shuttingDown || Thread.currentThread().isInterrupted) break
             val latest = repository.loadInstances().find { it.id == item.id } ?: continue
@@ -525,7 +626,7 @@ class InstanceMonitorService : Service() {
                     while (!cancelStaggerFlag && !shuttingDown) {
                         val elapsed = System.currentTimeMillis() - startWaitAt
                         val st = SessionRuntimeState.runtimeById[latest.id]?.state
-                        if ((st == InstanceState.IN_GAME && elapsed >= minWaitMs) || elapsed >= maxWaitMs) {
+                        if ((st == InstanceState.IN_GAME && elapsed >= 6000L) || elapsed >= staggerMs) {
                             break
                         }
                         try {
@@ -547,7 +648,7 @@ class InstanceMonitorService : Service() {
             handleStartOne(item.id, isRejoin = true)
             if (index < list.lastIndex && !cancelStaggerFlag && !shuttingDown) {
                 try {
-                    Thread.sleep(settings.staggerDelaySec.coerceIn(3, 60) * 1000L)
+                    Thread.sleep(settings.staggerDelaySec.coerceIn(5, 60) * 1000L)
                 } catch (_: InterruptedException) {
                     break
                 }
@@ -559,6 +660,8 @@ class InstanceMonitorService : Service() {
         val list = repository.loadInstances()
         val hasRoot = RootShell.isRootAvailable()
         for (inst in list) {
+            DisplaySurfaceBridge.detachSurface(inst.id)
+            DisplaySurfaceBridge.clearUiFps(inst.id)
             if (hasRoot) {
                 for (pid in RootShell.getAllPids(inst.packageName, inst.userId)) {
                     SystemTelemetry.ensureResumed(pid)
@@ -575,12 +678,17 @@ class InstanceMonitorService : Service() {
                 cur.copy(isRunning = false, virtualDisplayId = -1, statusText = "Stopped")
             }
         }
+        SessionLogger.log("SYS", "Stopped all instances (${list.size})")
         releaseWakeLock()
         updateNotification(0, list.size)
         postUiRefresh()
     }
 
-    private fun handleStartOne(instanceId: String, isRejoin: Boolean) {
+    private fun handleStartOne(
+        instanceId: String,
+        isRejoin: Boolean,
+        rejoinOverridePlaceId: String? = null
+    ) {
         val inst = repository.loadInstances().find { it.id == instanceId } ?: return
         val now = System.currentTimeMillis()
         val hasRoot = RootShell.isRootAvailable(forceRefresh = true)
@@ -609,14 +717,40 @@ class InstanceMonitorService : Service() {
             Thread.sleep(400L)
         }
 
+        // Auto-inject assigned Vault account cookie if needed before launching
+        if (inst.assignedAccountId.isNotBlank()) {
+            val acc = accountRepository.loadAccounts().find { it.id == inst.assignedAccountId }
+            if (acc != null) {
+                val cHash = AccountRepository.cookieHash(acc.cookie)
+                if (cHash != inst.lastInjectedCookieHash) {
+                    val (injOk, injMsg) = RobloxCookieInjector.injectCookie(this, inst.packageName, inst.userId, acc.cookie)
+                    SessionLogger.log(inst.accountLabel, "Account cookie sync (@${acc.username}): $injMsg")
+                    if (injOk) {
+                        repository.updateInstance(inst.id) { cur ->
+                            cur.copy(lastInjectedCookieHash = cHash, robloxUsername = acc.username.ifBlank { cur.robloxUsername })
+                        }
+                    }
+                }
+            }
+        }
+
         val settings = repository.loadGlobalSettings()
         RobloxLogWatcher.clearPackage(inst.packageName, inst.userId)
-        if (settings.forceLowGraphicsXml) {
-            RootShell.patchLowGraphicsXml(inst.packageName, inst.userId)
-        }
+        RootShell.applyAudioMuteAndGraphics(
+            packageName = inst.packageName,
+            userId = inst.userId,
+            forceLowGfx = settings.forceLowGraphicsXml,
+            muteAudio = settings.muteBackgroundAudio
+        )
+
         SessionRuntimeState.daemonConnected = DaemonClient.ensureRunning(this)
-        val targetLink = inst.placeIdOrLink.ifBlank { settings.defaultTargetLink }
-        // Default to Landscape (16:9) so MainGameActivity never bounces on rotation pause
+        val rawDefault = inst.placeIdOrLink.ifBlank { settings.defaultTargetLink }
+        val targetLink = if (!rejoinOverridePlaceId.isNullOrBlank()) {
+            rejoinOverridePlaceId
+        } else {
+            rawDefault
+        }
+
         val initialPortrait = inst.orientationMode == 1
         val (dw, dh, ddpi) = computeDimensions(inst, initialPortrait)
 
@@ -639,7 +773,6 @@ class InstanceMonitorService : Service() {
             return
         }
 
-        // Stage 1: Cold-launch Roblox launcher strictly onto VirtualDisplay
         val launched = RootShell.launchOnDisplay(
             context = this,
             packageName = inst.packageName,
@@ -647,19 +780,32 @@ class InstanceMonitorService : Service() {
             displayId = displayId
         )
 
-        // Stage 2: Warm deep-link delivery (7.0s later) without CLEAR_TASK so game join doesn't bounce
+        SessionLogger.log(
+            inst.accountLabel,
+            if (isRejoin) "Rejoining -> Display #$displayId (launched=$launched)" else "Started -> Display #$displayId (launched=$launched)"
+        )
+
         if (launched && targetLink.isNotBlank()) {
             worker.schedule({
                 if (!shuttingDown) {
                     val fresh = repository.loadInstances().find { it.id == inst.id }
                     if (fresh?.isRunning == true) {
-                        RootShell.deliverDeepLinkOnDisplay(
+                        val delivered = RootShell.deliverDeepLinkOnDisplay(
                             context = this,
                             packageName = fresh.packageName,
                             userId = fresh.userId,
                             targetInput = targetLink,
                             displayId = displayId
                         )
+                        if (!delivered && !rejoinOverridePlaceId.isNullOrBlank() && rawDefault.isNotBlank()) {
+                            RootShell.deliverDeepLinkOnDisplay(
+                                context = this,
+                                packageName = fresh.packageName,
+                                userId = fresh.userId,
+                                targetInput = rawDefault,
+                                displayId = displayId
+                            )
+                        }
                     }
                 }
             }, 7000L, TimeUnit.MILLISECONDS)
@@ -680,6 +826,9 @@ class InstanceMonitorService : Service() {
             frameHeight = dh,
             isPortrait = initialPortrait,
             detectedUsername = username,
+            currentPlaceId = "",
+            placeEnteredAtMs = now,
+            hasTeleportedYet = false,
             state = state,
             isAutoTapping = inst.autoTapEnabled,
             lastLaunchEpochMs = now,
@@ -687,11 +836,7 @@ class InstanceMonitorService : Service() {
             startedAtEpochMs = now,
             lastTapEpochMs = now,
             rejoinCount = newRejoinCount,
-            statusNote = if (launched) {
-                "Starting (VD #$displayId)"
-            } else {
-                "Failed to launch ${inst.packageName}"
-            }
+            statusNote = if (launched) "Starting (VD #$displayId)" else "Failed to launch ${inst.packageName}"
         )
 
         repository.updateInstance(inst.id) { cur ->
@@ -709,6 +854,8 @@ class InstanceMonitorService : Service() {
 
     private fun handleStopOne(instanceId: String) {
         val inst = repository.loadInstances().find { it.id == instanceId } ?: return
+        DisplaySurfaceBridge.detachSurface(inst.id)
+        DisplaySurfaceBridge.clearUiFps(inst.id)
         if (RootShell.isRootAvailable()) {
             for (pid in RootShell.getAllPids(inst.packageName, inst.userId)) {
                 SystemTelemetry.ensureResumed(pid)
@@ -717,6 +864,7 @@ class InstanceMonitorService : Service() {
             DaemonClient.releaseVirtualDisplay(inst.id)
         }
 
+        SessionLogger.log(inst.accountLabel, "Stopped instance")
         SessionRuntimeState.runtimeById[inst.id] = InstanceRuntime(
             instanceId = inst.id,
             state = InstanceState.STOPPED,
@@ -732,7 +880,7 @@ class InstanceMonitorService : Service() {
         val inst = repository.loadInstances().find { it.id == instanceId } ?: return
         val rt = SessionRuntimeState.runtimeById[inst.id] ?: InstanceRuntime(inst.id)
         val nextPortrait = !rt.isPortrait
-        val nextOriMode = if (nextPortrait) 1 else 2
+        val nextOriMode = if (nextPortrait) 1 else 0
 
         val updated = repository.updateInstance(inst.id) { cur ->
             cur.copy(orientationMode = nextOriMode)
@@ -744,8 +892,7 @@ class InstanceMonitorService : Service() {
                 SessionRuntimeState.runtimeById[inst.id] = rt.copy(
                     frameWidth = rw,
                     frameHeight = rh,
-                    isPortrait = nextPortrait,
-                    latestFrame = null
+                    isPortrait = nextPortrait
                 )
             }
         }
@@ -877,6 +1024,7 @@ class InstanceMonitorService : Service() {
         const val ACTION_JUMP_MAIN = "com.kenshi.multimanager.ACTION_JUMP_MAIN"
         const val ACTION_ROTATE_ONE = "com.kenshi.multimanager.ACTION_ROTATE_ONE"
         const val ACTION_TEST_TAP_ONE = "com.kenshi.multimanager.ACTION_TEST_TAP_ONE"
+        const val ACTION_INSTANT_FOCUS = "com.kenshi.multimanager.ACTION_INSTANT_FOCUS"
         const val EXTRA_INSTANCE_ID = "extra_instance_id"
         const val EXTRA_SELECTED_IDS = "extra_selected_ids"
 

@@ -21,6 +21,11 @@
         android:theme="@style/Theme.KenshiMultiManager"
         android:usesCleartextTraffic="true">
 
+        <provider
+            android:name=".root.KenshiBinderProvider"
+            android:authorities="${applicationId}.binder"
+            android:exported="true" />
+
         <service
             android:name=".service.InstanceMonitorService"
             android:enabled="true"
@@ -34,9 +39,10 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="true"
-            android:launchMode="singleTask">
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustPan">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -44,7 +50,7 @@
         </activity>
 
         <activity
-            android:name=".ui.FullControlActivity"
+            android:name=".ui.BrowserLoginActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false" />
 

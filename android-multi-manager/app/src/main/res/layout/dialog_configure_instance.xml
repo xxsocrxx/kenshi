@@ -104,7 +104,7 @@
                 android:paddingHorizontal="4dp"
                 android:paddingVertical="0dp"
                 android:singleLine="true"
-                android:text="Low"
+                android:text="Ultra"
                 android:textAllCaps="false"
                 android:textColor="#E2E8F0"
                 android:textSize="11sp" />
@@ -115,7 +115,7 @@
                 android:layout_height="38dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
-                android:backgroundTint="#4F46E5"
+                android:backgroundTint="#0891B2"
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:insetTop="0dp"
@@ -125,7 +125,7 @@
                 android:paddingHorizontal="4dp"
                 android:paddingVertical="0dp"
                 android:singleLine="true"
-                android:text="Balanced"
+                android:text="Opt"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp" />
@@ -146,7 +146,7 @@
                 android:paddingHorizontal="4dp"
                 android:paddingVertical="0dp"
                 android:singleLine="true"
-                android:text="High"
+                android:text="Bal"
                 android:textAllCaps="false"
                 android:textColor="#E2E8F0"
                 android:textSize="11sp" />
@@ -166,7 +166,7 @@
                 android:paddingHorizontal="4dp"
                 android:paddingVertical="0dp"
                 android:singleLine="true"
-                android:text="Off"
+                android:text="Perf"
                 android:textAllCaps="false"
                 android:textColor="#E2E8F0"
                 android:textSize="11sp" />

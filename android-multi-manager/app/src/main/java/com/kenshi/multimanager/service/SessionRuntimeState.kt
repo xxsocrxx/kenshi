@@ -1,6 +1,5 @@
 package com.kenshi.multimanager.service
 
-import android.graphics.Bitmap
 import com.kenshi.multimanager.model.InstanceState
 import com.kenshi.multimanager.root.TelemetrySnapshot
 import java.util.concurrent.ConcurrentHashMap
@@ -12,10 +11,14 @@ data class InstanceRuntime(
     val displayId: Int = -1,
     val cpuPercent: Int = 0,
     val ramUsedMb: Int = 0,
+    val fps: Int = 0,
     val frameWidth: Int = 640,
     val frameHeight: Int = 360,
     val isPortrait: Boolean = false,
     val detectedUsername: String = "",
+    val currentPlaceId: String = "",
+    val placeEnteredAtMs: Long = 0L,
+    val hasTeleportedYet: Boolean = false,
     val state: InstanceState = InstanceState.STOPPED,
     val isAutoTapping: Boolean = false,
     val lastTapEpochMs: Long = 0L,
@@ -30,7 +33,6 @@ data class InstanceRuntime(
     val lastAutoTapAtMs: Long = 0L,
     val teleportingSinceMs: Long = 0L,
     val lastLogReason: String = "",
-    val latestFrame: Bitmap? = null,
     val statusNote: String = "Stopped"
 )
 
@@ -54,6 +56,9 @@ object SessionRuntimeState {
     @Volatile
     var ecoPreviewPaused: Boolean = false
 
+    @Volatile
+    var lastUserUiInteractionMs: Long = System.currentTimeMillis()
+
     val runtimeById = ConcurrentHashMap<String, InstanceRuntime>()
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
@@ -65,9 +70,21 @@ object SessionRuntimeState {
         listeners.remove(listener)
     }
 
+    fun markUiInteraction() {
+        lastUserUiInteractionMs = System.currentTimeMillis()
+    }
+
     fun markUserTouched(instanceId: String) {
+        val now = System.currentTimeMillis()
+        lastUserUiInteractionMs = now
         val cur = runtimeById[instanceId] ?: return
-        runtimeById[instanceId] = cur.copy(lastUserTouchEpochMs = System.currentTimeMillis())
+        runtimeById[instanceId] = cur.copy(lastUserTouchEpochMs = now)
+    }
+
+    fun isIdleDrawPaused(idleStopEnabled: Boolean): Boolean {
+        if (ecoPreviewPaused) return true
+        if (!idleStopEnabled) return false
+        return (System.currentTimeMillis() - lastUserUiInteractionMs) >= 180_000L
     }
 
     fun notifyChanged() {

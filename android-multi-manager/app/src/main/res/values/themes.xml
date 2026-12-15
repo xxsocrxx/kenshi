@@ -1,10 +1,10 @@
 <resources>
     <style name="Theme.KenshiMultiManager" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">#6366F1</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorSurface">#101524</item>
-        <item name="android:windowBackground">#090D16</item>
-        <item name="android:statusBarColor">#090D16</item>
-        <item name="android:navigationBarColor">#090D16</item>
+        <item name="colorPrimary">#06B6D4</item>
+        <item name="colorOnPrimary">#04121C</item>
+        <item name="colorSurface">#0F172A</item>
+        <item name="android:windowBackground">#070D17</item>
+        <item name="android:statusBarColor">#070D17</item>
+        <item name="android:navigationBarColor">#070D17</item>
     </style>
 </resources>

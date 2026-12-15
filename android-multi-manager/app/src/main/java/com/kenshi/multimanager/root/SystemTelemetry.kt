@@ -75,11 +75,12 @@ object SystemTelemetry {
         cpuCapPercent: Int,
         ramLimitMb: Int,
         measuredRamMb: Int,
-        userId: Int = 0
+        userId: Int = 0,
+        periodicRamTrimEnabled: Boolean = true
     ): Boolean {
         if (pid <= 0) return false
-        val effectiveCpuCap = if (profile == PerformanceProfile.OFF) 100 else cpuCapPercent.coerceIn(10, 100)
-        val effectiveRamMb = if (profile == PerformanceProfile.OFF) 0 else ramLimitMb.coerceAtLeast(0)
+        val effectiveCpuCap = if (profile == PerformanceProfile.PERFORMANCE && cpuCapPercent >= 95) 100 else cpuCapPercent.coerceIn(10, 100)
+        val effectiveRamMb = if (profile == PerformanceProfile.PERFORMANCE && ramLimitMb <= 0) 0 else ramLimitMb.coerceAtLeast(0)
 
         if (appliedNiceForPid[pid] != profile.niceLevel) {
             appliedNiceForPid[pid] = profile.niceLevel
@@ -149,6 +150,20 @@ object SystemTelemetry {
                 } else {
                     hardOomStrikeCount[pid] = 0
                 }
+            }
+        }
+        if (periodicRamTrimEnabled) {
+            val now = System.currentTimeMillis()
+            val lastTrim = lastReclaimEpochForPid[pid] ?: 0L
+            if (now - lastTrim >= 300_000L) {
+                lastReclaimEpochForPid[pid] = now
+                val safePkg = packageName.replace(Regex("[^A-Za-z0-9._]"), "")
+                val uid = userId.coerceAtLeast(0)
+                RootShell.exec(
+                    "am send-trim-memory --user $uid $safePkg RUNNING_LOW >/dev/null 2>&1 || true; " +
+                        "echo all > /proc/$pid/reclaim 2>/dev/null || true",
+                    timeoutMs = 2000L
+                )
             }
         }
         return false

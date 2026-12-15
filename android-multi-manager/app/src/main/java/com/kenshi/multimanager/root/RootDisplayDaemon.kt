@@ -12,10 +12,13 @@ import android.hardware.display.VirtualDisplay
 import android.hardware.input.InputManager
 import android.media.ImageReader
 import android.net.Uri
+import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.Parcel
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
@@ -23,6 +26,8 @@ import android.system.Os
 import android.system.OsConstants
 import android.view.InputDevice
 import android.view.InputEvent
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import org.json.JSONObject
@@ -41,10 +46,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.max
 
 /**
- * Root helper daemon launched via `app_process`.
- * Immediately drops to UID 1000 (system) so ActivityThread.systemMain() ("android")
- * matches UID, unlocking full VirtualDisplay creation & live resize, direct ActivityOptions
- * launching, continuous touch injection, and 80ms SIGSTOP/SIGCONT CPU/FPS limiting.
+ * Dual-mode root helper daemon launched via `app_process`:
+ * - `display` mode (UID 1000): Owns VirtualDisplays, zero-JPEG TextureView Surface binder handoff,
+ *   background ImageReader frame-parking & FPS counting, touch/key injection, and Activity launching.
+ * - `kernel` mode (UID 0): Owns /proc scanning under hidepid=2 and SIGSTOP/SIGCONT + instant Focus Boost.
  */
 object RootDisplayDaemon {
 
@@ -56,6 +61,12 @@ object RootDisplayDaemon {
         val displayId: Int,
         val virtualDisplay: VirtualDisplay,
         @Volatile var imageReader: ImageReader,
+        val parkingThread: HandlerThread,
+        val parkingHandler: Handler,
+        @Volatile var activeUiSurface: Surface? = null,
+        @Volatile var parkedFps: Int = 0,
+        @Volatile var fpsWindowStartMs: Long = 0L,
+        @Volatile var fpsFrameCount: Int = 0,
         @Volatile var lastJpeg: ByteArray? = null,
         @Volatile var lastFullAtMs: Long = 0L,
         @Volatile var lastThumbJpeg: ByteArray? = null,
@@ -73,9 +84,12 @@ object RootDisplayDaemon {
 
     @Volatile
     private var prevSysIdle: Long = 0L
+
     private var mainHandler: Handler? = null
     private var systemContext: Context? = null
     private var authToken: String = ""
+    private var hostAppPkg: String = "com.kenshi.cloner"
+    private var bridgeBinder: Binder? = null
 
     @Volatile
     private var lastError: String = ""
@@ -85,9 +99,10 @@ object RootDisplayDaemon {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        val port = args.getOrNull(0)?.toIntOrNull() ?: 27183
+        val port = args.getOrNull(0)?.toIntOrNull() ?: 27190
         authToken = args.getOrNull(1).orEmpty()
         val mode = args.getOrNull(2)?.lowercase() ?: "display"
+        hostAppPkg = args.getOrNull(3)?.ifBlank { null } ?: "com.kenshi.cloner"
 
         if (mode == "kernel") {
             Thread({
@@ -113,6 +128,8 @@ object RootDisplayDaemon {
         Looper.prepareMainLooper()
         mainHandler = Handler(Looper.getMainLooper())
         initSystemContext()
+        bridgeBinder = createBridgeBinder()
+        pushBinderToHostApp()
 
         Thread({
             runHttpServer(port)
@@ -134,6 +151,92 @@ object RootDisplayDaemon {
             systemContext = getSystemCtx.invoke(at) as? Context
         }.onFailure { err ->
             lastError = "systemContext failed: ${err.message}"
+        }
+    }
+
+    private fun createBridgeBinder(): Binder {
+        return object : Binder() {
+            override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+                when (code) {
+                    DisplaySurfaceBridge.TRANSACTION_SET_SURFACE -> {
+                        data.enforceInterface(DisplaySurfaceBridge.DESCRIPTOR)
+                        val instanceId = data.readString().orEmpty()
+                        val hasSurface = data.readInt() == 1
+                        val newSurface = if (hasSurface) Surface.CREATOR.createFromParcel(data) else null
+                        applyUiSurface(instanceId, newSurface)
+                        reply?.writeNoException()
+                        return true
+                    }
+                    DisplaySurfaceBridge.TRANSACTION_INJECT_TOUCH -> {
+                        data.enforceInterface(DisplaySurfaceBridge.DESCRIPTOR)
+                        val displayId = data.readInt()
+                        val action = data.readString().orEmpty()
+                        val x = data.readFloat()
+                        val y = data.readFloat()
+                        val downTime = data.readLong()
+                        injectTouchEvent(displayId, action, x, y, downTime)
+                        reply?.writeNoException()
+                        return true
+                    }
+                    DisplaySurfaceBridge.TRANSACTION_INJECT_KEY_TEXT -> {
+                        data.enforceInterface(DisplaySurfaceBridge.DESCRIPTOR)
+                        val displayId = data.readInt()
+                        val mode = data.readInt()
+                        val text = data.readString().orEmpty()
+                        val keyCode = data.readInt()
+                        if (mode == 0 && text.isNotEmpty()) {
+                            injectTextEvents(displayId, text)
+                        } else if (keyCode > 0) {
+                            injectSingleKeyEvent(displayId, keyCode)
+                        }
+                        reply?.writeNoException()
+                        return true
+                    }
+                }
+                return super.onTransact(code, data, reply, flags)
+            }
+        }
+    }
+
+    private fun pushBinderToHostApp(): Boolean {
+        val ctx = systemContext ?: return false
+        val binder = bridgeBinder ?: return false
+        return runCatching {
+            val extras = Bundle().apply {
+                putBinder("binder", binder)
+            }
+            val res = ctx.contentResolver.call(
+                Uri.parse("content://$hostAppPkg.binder"),
+                "register_daemon",
+                null,
+                extras
+            )
+            res?.getBoolean("ok", false) == true
+        }.getOrDefault(false)
+    }
+
+    private fun applyUiSurface(instanceId: String, newSurface: Surface?) {
+        val slot = slots[instanceId]
+        if (slot == null) {
+            runCatching { newSurface?.release() }
+            return
+        }
+        mainHandler?.post {
+            val prev = slot.activeUiSurface
+            if (newSurface != null && newSurface.isValid) {
+                slot.activeUiSurface = newSurface
+                runCatching { slot.virtualDisplay.setSurface(newSurface) }
+                if (prev != null && prev !== newSurface) {
+                    runCatching { prev.release() }
+                }
+            } else {
+                runCatching { newSurface?.release() }
+                slot.activeUiSurface = null
+                runCatching { slot.virtualDisplay.setSurface(slot.imageReader.surface) }
+                if (prev != null) {
+                    runCatching { prev.release() }
+                }
+            }
         }
     }
 
@@ -223,9 +326,16 @@ object RootDisplayDaemon {
 
             when (path) {
                 "/ping" -> {
+                    if (query["needBinder"] == "1" && bridgeBinder != null) {
+                        pushBinderToHostApp()
+                    }
                     val displaysObj = JSONObject()
+                    val fpsObj = JSONObject()
+                    val now = System.currentTimeMillis()
                     for ((k, v) in slots) {
                         displaysObj.put(k, v.displayId)
+                        val fps = if (now - v.fpsWindowStartMs > 2500L) 0 else v.parkedFps
+                        fpsObj.put(k, fps)
                     }
                     val resp = JSONObject()
                         .put("ok", true)
@@ -234,7 +344,13 @@ object RootDisplayDaemon {
                         .put("displayCount", slots.size)
                         .put("lastError", lastError)
                         .put("displays", displaysObj)
+                        .put("fpsBySlot", fpsObj)
                     writeJson(s.getOutputStream(), 200, resp)
+                }
+
+                "/push_binder" -> {
+                    val pushed = pushBinderToHostApp()
+                    writeJson(s.getOutputStream(), 200, JSONObject().put("ok", pushed))
                 }
 
                 "/test_vd" -> {
@@ -247,7 +363,7 @@ object RootDisplayDaemon {
                     val id = query["id"].orEmpty().ifBlank { "default" }
                     val w = (query["w"]?.toIntOrNull() ?: 640).coerceIn(200, 1440)
                     val h = (query["h"]?.toIntOrNull() ?: 360).coerceIn(200, 1440)
-                    val dpi = (query["dpi"]?.toIntOrNull() ?: 140).coerceIn(80, 320)
+                    val dpi = (query["dpi"]?.toIntOrNull() ?: 130).coerceIn(80, 320)
                     val res = ensureDisplayOnMainThread(id, w, h, dpi)
                     writeJson(s.getOutputStream(), if (res.optBoolean("ok")) 200 else 500, res)
                 }
@@ -256,7 +372,7 @@ object RootDisplayDaemon {
                     val id = query["id"].orEmpty().ifBlank { "default" }
                     val w = (query["w"]?.toIntOrNull() ?: 640).coerceIn(200, 1440)
                     val h = (query["h"]?.toIntOrNull() ?: 360).coerceIn(200, 1440)
-                    val dpi = (query["dpi"]?.toIntOrNull() ?: 140).coerceIn(80, 320)
+                    val dpi = (query["dpi"]?.toIntOrNull() ?: 130).coerceIn(80, 320)
                     val res = resizeDisplayOnMainThread(id, w, h, dpi)
                     writeJson(s.getOutputStream(), if (res.optBoolean("ok")) 200 else 500, res)
                 }
@@ -323,6 +439,15 @@ object RootDisplayDaemon {
                     writeJson(s.getOutputStream(), 200, JSONObject().put("ok", true))
                 }
 
+                "/boost" -> {
+                    val focusPid = query["focusPid"]?.toIntOrNull() ?: -1
+                    if (focusPid > 0) {
+                        throttledPids.remove(focusPid)
+                        runCatching { Os.kill(focusPid, OsConstants.SIGCONT) }
+                    }
+                    writeJson(s.getOutputStream(), 200, JSONObject().put("ok", true))
+                }
+
                 "/shutdown" -> {
                     shuttingDown = true
                     for (pid in throttledPids.keys) {
@@ -346,6 +471,29 @@ object RootDisplayDaemon {
         }
     }
 
+    private fun attachParkedFrameDrainer(reader: ImageReader, slotRef: () -> DisplaySlot?) {
+        val handler = slotRef()?.parkingHandler ?: return
+        reader.setOnImageAvailableListener({ r ->
+            if (shuttingDown) return@setOnImageAvailableListener
+            val slot = slotRef() ?: return@setOnImageAvailableListener
+            // Only drain and count here when no live UI TextureView Surface is attached
+            if (slot.activeUiSurface != null) return@setOnImageAvailableListener
+            val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+            runCatching { img.close() }
+            val now = System.currentTimeMillis()
+            if (slot.fpsWindowStartMs == 0L) {
+                slot.fpsWindowStartMs = now
+            }
+            slot.fpsFrameCount += 1
+            val elapsed = now - slot.fpsWindowStartMs
+            if (elapsed >= 1000L) {
+                slot.parkedFps = ((slot.fpsFrameCount * 1000L) / elapsed.coerceAtLeast(1L)).toInt()
+                slot.fpsFrameCount = 0
+                slot.fpsWindowStartMs = now
+            }
+        }, handler)
+    }
+
     private fun ensureDisplayOnMainThread(id: String, w: Int, h: Int, dpi: Int): JSONObject {
         val existing = slots[id]
         if (existing != null) {
@@ -364,16 +512,20 @@ object RootDisplayDaemon {
                 val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
                     ?: throw IllegalStateException("DisplayManager unavailable")
 
+                val pThread = HandlerThread("KenshiPark_$id").apply { start() }
+                val pHandler = Handler(pThread.looper)
                 val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
                 val vd = createVirtualDisplayProgressive(dm, "kenshi_$id", w, h, dpi, reader.surface)
                 val displayId = vd.display?.displayId ?: -1
                 if (displayId <= 0) {
                     runCatching { vd.release() }
                     runCatching { reader.close() }
+                    runCatching { pThread.quitSafely() }
                     throw IllegalStateException("VirtualDisplay returned invalid displayId=$displayId")
                 }
-                val slot = DisplaySlot(id, w, h, dpi, displayId, vd, reader)
+                val slot = DisplaySlot(id, w, h, dpi, displayId, vd, reader, pThread, pHandler)
                 slots[id] = slot
+                attachParkedFrameDrainer(reader) { slots[id] }
                 lastError = ""
                 resultObj.put("ok", true)
                 resultObj.put("displayId", displayId)
@@ -405,8 +557,14 @@ object RootDisplayDaemon {
             try {
                 val oldReader = slot.imageReader
                 val newReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
-                slot.virtualDisplay.setSurface(newReader.surface)
-                slot.virtualDisplay.resize(w, h, dpi)
+                attachParkedFrameDrainer(newReader) { slots[id] }
+                val activeSurf = slot.activeUiSurface
+                if (activeSurf != null && activeSurf.isValid) {
+                    slot.virtualDisplay.resize(w, h, dpi)
+                } else {
+                    slot.virtualDisplay.setSurface(newReader.surface)
+                    slot.virtualDisplay.resize(w, h, dpi)
+                }
                 slot.imageReader = newReader
                 slot.width = w
                 slot.height = h
@@ -432,6 +590,10 @@ object RootDisplayDaemon {
         return resultObj
     }
 
+    /**
+     * Private/Trusted display flags without ROTATES_WITH_CONTENT or SYSTEM_DECORATIONS
+     * so Roblox stays strictly fullscreen inside VirtualDisplay with zero freeform titlebar.
+     */
     private fun createVirtualDisplayProgressive(
         dm: DisplayManager,
         name: String,
@@ -613,8 +775,10 @@ object RootDisplayDaemon {
 
     private fun releaseDisplayInternal(id: String) {
         val old = slots.remove(id) ?: return
+        runCatching { old.activeUiSurface?.release() }
         runCatching { old.virtualDisplay.release() }
         runCatching { old.imageReader.close() }
+        runCatching { old.parkingThread.quitSafely() }
     }
 
     private fun scanProcessesJson(pkgsCsv: String): JSONObject {
@@ -786,6 +950,7 @@ object RootDisplayDaemon {
 
     private fun captureFrameJpeg(id: String, isThumb: Boolean): ByteArray? {
         val slot = slots[id] ?: return null
+        if (slot.activeUiSurface != null) return null
         val now = System.currentTimeMillis()
         if (isThumb && slot.lastThumbJpeg != null && (now - slot.lastThumbAtMs) < 850L) {
             return slot.lastThumbJpeg
@@ -845,6 +1010,51 @@ object RootDisplayDaemon {
             if (isThumb) slot.lastThumbJpeg ?: slot.lastJpeg else slot.lastJpeg
         } finally {
             runCatching { image.close() }
+        }
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun injectSingleKeyEvent(displayId: Int, keyCode: Int): Boolean {
+        return try {
+            val imClass = InputManager::class.java
+            val im = imClass.getMethod("getInstance").invoke(null)
+            val injectMethod = imClass.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+            val setDisplayId = runCatching {
+                KeyEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+            }.getOrNull()
+            val now = SystemClock.uptimeMillis()
+            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            val up = KeyEvent(now, now + 20L, KeyEvent.ACTION_UP, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            if (displayId > 0) {
+                setDisplayId?.invoke(down, displayId)
+                setDisplayId?.invoke(up, displayId)
+            }
+            injectMethod.invoke(im, down, 0)
+            injectMethod.invoke(im, up, 0)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun injectTextEvents(displayId: Int, text: String): Boolean {
+        return try {
+            val imClass = InputManager::class.java
+            val im = imClass.getMethod("getInstance").invoke(null)
+            val injectMethod = imClass.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+            val setDisplayId = runCatching {
+                KeyEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+            }.getOrNull()
+            val kcm = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+            val events = kcm.getEvents(text.toCharArray()) ?: return false
+            for (ev in events) {
+                if (displayId > 0) setDisplayId?.invoke(ev, displayId)
+                injectMethod.invoke(im, ev, 0)
+            }
+            true
+        } catch (_: Throwable) {
+            false
         }
     }
 

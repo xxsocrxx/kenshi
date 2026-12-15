@@ -128,9 +128,11 @@ object RootShell {
         exec(
             """
             settings put global enable_freeform_support 0
+            settings put global development_enable_freeform_windows_support 0
             settings put global force_desktop_mode_on_external_displays 0
             settings put global force_resizable_activities 1
             settings put global stay_on_while_plugged_in 7
+            rm -f /data/system_ce/*/launch_params/*roblox* /data/system_de/*/launch_params/*roblox* 2>/dev/null || true
             """.trimIndent(),
             timeoutMs = 5000L
         )
@@ -499,6 +501,67 @@ object RootShell {
             if (res.exitCode == 0) "Smallest Width ~${targetDp}dp (density=$targetDensity, ${w}x${h})"
             else "wm density gagal: ${res.output}"
         )
+    }
+
+    /**
+     * Mutes background audio at OS AppOps level and optionally locks Roblox graphics to Level 1 + muted volume.
+     */
+    fun applyAudioMuteAndGraphics(
+        packageName: String,
+        userId: Int = 0,
+        forceLowGfx: Boolean,
+        muteAudio: Boolean
+    ) {
+        val safePkg = sanitizeShellArg(packageName)
+        if (safePkg.isBlank()) return
+        val uid = userId.coerceAtLeast(0)
+        val opMode = if (muteAudio) "ignore" else "allow"
+        val volVal = if (muteAudio) "0" else "1"
+        val cmd = buildString {
+            append("cmd appops set --user $uid $safePkg PLAY_AUDIO $opMode >/dev/null 2>&1 || true\n")
+            if (forceLowGfx || muteAudio) {
+                append(
+                    """
+                    for base in "/data/user/$uid/$safePkg/files" "/data/data/$safePkg/files"; do
+                      if [ -d "${'$'}base" ]; then
+                        TARGET="${'$'}base/GlobalBasicSettings_13.xml"
+                        if [ ! -f "${'$'}TARGET" ] && [ -f "${'$'}base/appData/GlobalBasicSettings_13.xml" ]; then
+                          TARGET="${'$'}base/appData/GlobalBasicSettings_13.xml"
+                        fi
+                        if [ -f "${'$'}TARGET" ]; then
+                          ${if (forceLowGfx) """
+                          sed -i -E 's/(<int name="SavedQualityLevel">)[^<]*(<\/int>)/\11\2/g' "${'$'}TARGET" 2>/dev/null || true
+                          sed -i -E 's/(<int name="GraphicsQualityLevel">)[^<]*(<\/int>)/\11\2/g' "${'$'}TARGET" 2>/dev/null || true
+                          sed -i -E 's/(<int name="QualityLevel">)[^<]*(<\/int>)/\11\2/g' "${'$'}TARGET" 2>/dev/null || true
+                          """.trimIndent() else ""}
+                          ${if (muteAudio) """
+                          sed -i -E 's/(<float name="MasterVolume">)[^<]*(<\/float>)/\1$volVal\2/g' "${'$'}TARGET" 2>/dev/null || true
+                          """.trimIndent() else ""}
+                        fi
+                      fi
+                    done
+                    """.trimIndent()
+                )
+            }
+        }
+        exec(cmd, timeoutMs = 3500L)
+    }
+
+    fun sendDisplayTextOrKey(displayId: Int, text: String?, keyCode: Int): Boolean {
+        val dispFlag = if (displayId > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) "-d $displayId " else ""
+        if (!text.isNullOrEmpty()) {
+            val escaped = text.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("'", "\\'")
+                .replace(" ", "%s")
+            val r = exec("input ${dispFlag}text '$escaped'", timeoutMs = 3500L)
+            return r.exitCode == 0
+        }
+        if (keyCode > 0) {
+            val r = exec("input ${dispFlag}keyevent $keyCode", timeoutMs = 3000L)
+            return r.exitCode == 0
+        }
+        return false
     }
 
     /**
