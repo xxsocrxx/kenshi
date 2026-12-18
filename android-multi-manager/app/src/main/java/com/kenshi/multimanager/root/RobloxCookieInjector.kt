@@ -190,6 +190,10 @@ object RobloxCookieInjector {
         }
     }
 
+    fun createChromiumCookiesSchemaPublic(db: SQLiteDatabase) = createChromiumCookiesSchema(db)
+
+    fun readColumnsPublic(db: SQLiteDatabase, table: String): Set<String> = readColumns(db, table)
+
     private fun tableExists(db: SQLiteDatabase, table: String): Boolean {
         db.rawQuery(
             "SELECT name FROM sqlite_master WHERE type='table' AND name=?",

@@ -3,13 +3,15 @@ package com.kenshi.multimanager.root
 import android.os.IBinder
 import android.os.Parcel
 import android.view.Surface
+import com.kenshi.multimanager.session.InstanceScreenController
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 
 /**
- * High-speed Binder transport between Kenshi UI TextureViews and UID-1000 VirtualDisplays.
- * Zero JPEG compression and zero HTTP overhead on live card/focus surfaces and touch/key events.
+ * High-speed surface & input bridge:
+ * - Surfaces attach directly in-process to InstanceScreenController's VirtualDisplay (zero IPC, zero JPEG).
+ * - Touch and key input route via UID-1000 Daemon Binder (or Root/ADB shell fallback) to that VirtualDisplay.
  */
 object DisplaySurfaceBridge {
 
@@ -48,7 +50,8 @@ object DisplaySurfaceBridge {
         }
     }
 
-    fun isConnected(): Boolean = daemonBinder?.let { it.isBinderAlive && it.pingBinder() } == true
+    fun isConnected(): Boolean =
+        InstanceScreenController.hasAnyDisplay() || (daemonBinder?.let { it.isBinderAlive && it.pingBinder() } == true)
 
     fun addConnectedListener(listener: () -> Unit) {
         listeners.add(listener)
@@ -87,6 +90,10 @@ object DisplaySurfaceBridge {
 
     fun attachSurface(instanceId: String, surface: Surface) {
         if (!surface.isValid) return
+        // Prefer direct in-process BlackBox VirtualDisplay attachment (zero IPC)
+        if (InstanceScreenController.attachUiSurface(instanceId, surface)) {
+            return
+        }
         bridgeExecutor.execute {
             val b = daemonBinder ?: return@execute
             if (!surface.isValid) return@execute
@@ -108,6 +115,7 @@ object DisplaySurfaceBridge {
     }
 
     fun detachSurface(instanceId: String) {
+        InstanceScreenController.detachUiSurface(instanceId)
         bridgeExecutor.execute {
             val b = daemonBinder ?: return@execute
             val data = Parcel.obtain()
@@ -150,7 +158,12 @@ object DisplaySurfaceBridge {
                     reply.recycle()
                 }
             }
-            DaemonClient.injectTouch(displayId, action, x, y, downTime)
+            if (DaemonClient.injectTouch(displayId, action, x, y, downTime)) {
+                return@execute
+            }
+            if (action == "tap" || action == "down") {
+                RootShell.sendExactTap(displayId, x.toInt(), y.toInt())
+            }
         }
     }
 

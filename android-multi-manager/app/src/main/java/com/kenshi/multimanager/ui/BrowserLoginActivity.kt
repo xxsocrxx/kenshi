@@ -147,6 +147,7 @@ class BrowserLoginActivity : AppCompatActivity() {
                     username = auth.username.ifBlank { "roblox_user" },
                     displayName = auth.displayName.ifBlank { auth.username },
                     cookie = cookieVal,
+                    avatarUrl = auth.avatarUrl,
                     status = if (auth.valid) "Valid" else "Saved",
                     lastCheckedMs = System.currentTimeMillis()
                 )

@@ -69,18 +69,20 @@ object AutoTapIntervalDialog {
             .setTitle("Tap Interval")
             .setView(container)
             .setPositiveButton("Save") { _, _ ->
-                val sec = etSeconds.text.toString().toIntOrNull()?.coerceIn(1, 900) ?: inst.tapIntervalSec
+                val sec = etSeconds.text.toString().toDoubleOrNull()?.coerceIn(0.1, 900.0) ?: (inst.tapIntervalMs / 1000.0)
+                val ms = (sec * 1000.0).toLong().coerceIn(100L, 900_000L)
                 repository.updateInstance(instanceId) { cur ->
-                    cur.copy(tapIntervalSec = sec)
+                    cur.copy(tapIntervalMs = ms)
                 }
                 onUpdated()
                 Toast.makeText(context, "Interval set to ${sec}s", Toast.LENGTH_SHORT).show()
             }
             .setNeutralButton("Copy to All") { _, _ ->
-                val sec = etSeconds.text.toString().toIntOrNull()?.coerceIn(1, 900) ?: inst.tapIntervalSec
+                val sec = etSeconds.text.toString().toDoubleOrNull()?.coerceIn(0.1, 900.0) ?: (inst.tapIntervalMs / 1000.0)
+                val ms = (sec * 1000.0).toLong().coerceIn(100L, 900_000L)
                 val pts = inst.tapPoints
                 val all = repository.loadInstances().map { cur ->
-                    cur.copy(tapIntervalSec = sec, tapPoints = pts)
+                    cur.copy(tapIntervalMs = ms, tapPoints = pts)
                 }
                 repository.saveInstances(all)
                 onUpdated()

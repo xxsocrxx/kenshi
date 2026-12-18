@@ -7,6 +7,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 data class InstanceRuntime(
     val instanceId: String,
+    val userId: Int = 0,
     val pid: Int = -1,
     val displayId: Int = -1,
     val cpuPercent: Int = 0,
@@ -46,6 +47,9 @@ object SessionRuntimeState {
 
     @Volatile
     var daemonConnected: Boolean = false
+
+    @Volatile
+    var screenBridgeStatus: String = "Ready · embedded"
 
     @Volatile
     var activeFocusedInstanceId: String? = null
