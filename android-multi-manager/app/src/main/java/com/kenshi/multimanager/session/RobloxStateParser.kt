@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Triple-source Roblox state & event parser modeled after Bagian 5.1:
- * 1) Virtualized sandbox `.log` files in BEnvironment (`files/appData/logs/*.log`)
+ * 1) Virtualized sandbox .log files in BEnvironment (files/appData/logs)
  * 2) In-process / Root logcat stream filtered to Roblox tags
  * 3) Anti-false-positive teleport verification on `.log` files for Roblox 2.750+
  */

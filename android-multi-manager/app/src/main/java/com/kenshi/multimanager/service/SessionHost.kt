@@ -686,7 +686,7 @@ class SessionHost : Service() {
             val latest = repository.loadInstances().find { it.id == item.id } ?: continue
             if (!latest.isRunning) continue
             if (index > 0) waitForMemoryHeadroom()
-            if (!BlackBoxCore.get().isPackageRunning(latest.packageName, latest.userId)) {
+            if (!BlackBoxCore.isRunningApplication(latest.packageName, latest.userId)) {
                 handleStartOne(latest.id, isRejoin = false)
                 if (index < list.lastIndex && !cancelStaggerFlag && !shuttingDown) {
                     val waitAt = System.currentTimeMillis()

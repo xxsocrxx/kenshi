@@ -5,7 +5,6 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Process
-import android.system.Os
 import android.webkit.CookieManager
 import com.kenshi.multimanager.data.InstanceRepository
 import com.kenshi.multimanager.util.DiscordWebhookSender
@@ -119,8 +118,6 @@ class KenshiApp : Application() {
 
                                 runCatching {
                                     Process.setThreadPriority(Process.myPid(), nice)
-                                }.onFailure {
-                                    runCatching { Os.setpriority(0, 0, nice) }
                                 }
 
                                 if (trimSeq > lastTrimSeq) {
